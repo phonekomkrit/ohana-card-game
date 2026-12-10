@@ -1,0 +1,1581 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>OHANA CARD GAME — เกมการ์ดโอฮาน่า</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;700;900&family=Noto+Sans+Thai:wght@400;600;700;900&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'Noto Sans Thai', 'Sarabun', 'Kanit', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 15% 10%, #241236 0%, #0d0d16 45%, #07070c 100%);
+      color: #f8fafc;
+      min-height: 100vh;
+      margin: 0;
+      overflow-x: hidden;
+    }
+
+    /* Neon accents & glows */
+    .neon-orange { box-shadow: 0 0 20px rgba(255, 95, 31, 0.35), inset 0 0 12px rgba(255, 95, 31, 0.15); }
+    .neon-pink { box-shadow: 0 0 20px rgba(255, 42, 133, 0.35); }
+    .neon-cyan { box-shadow: 0 0 18px rgba(0, 229, 255, 0.3); }
+    .neon-gold { box-shadow: 0 0 22px rgba(255, 208, 0, 0.35); }
+
+    .text-gradient-ohana {
+      background: linear-gradient(135deg, #ffd000 0%, #ff5f1f 50%, #ff2a85 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* 3D Card Flip */
+    .card-scene {
+      perspective: 1100px;
+      width: 100%;
+      max-width: 310px;
+      height: 410px;
+      margin: 0 auto;
+    }
+    .card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      transform-style: preserve-3d;
+      cursor: pointer;
+    }
+    .card-inner.is-flipped {
+      transform: rotateY(180deg);
+    }
+    .card-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      -webkit-backface-visibility: hidden;
+      border-radius: 24px;
+      overflow: hidden;
+    }
+    .card-back {
+      background: linear-gradient(145deg, #1b112c 0%, #110b1f 60%, #240f26 100%);
+      border: 2px solid rgba(255, 95, 31, 0.65);
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.65), 0 0 30px rgba(255, 95, 31, 0.25);
+    }
+    .card-back-pattern {
+      background-image:
+        radial-gradient(rgba(255, 208, 0, 0.14) 1.5px, transparent 1.5px),
+        radial-gradient(rgba(255, 42, 133, 0.12) 1.5px, transparent 1.5px);
+      background-size: 22px 22px;
+      background-position: 0 0, 11px 11px;
+    }
+    .card-front {
+      transform: rotateY(180deg);
+      background: linear-gradient(160deg, #1a1a2e 0%, #121222 100%);
+      border: 2px solid rgba(255, 208, 0, 0.65);
+      box-shadow: 0 22px 50px rgba(0, 0, 0, 0.7), 0 0 32px rgba(255, 208, 0, 0.2);
+    }
+
+    /* Pulse ring for draw prompt */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.98); box-shadow: 0 0 0 0 rgba(255, 95, 31, 0.55); }
+      70% { transform: scale(1.01); box-shadow: 0 0 0 14px rgba(255, 95, 31, 0); }
+      100% { transform: scale(0.98); box-shadow: 0 0 0 0 rgba(255, 95, 31, 0); }
+    }
+    .pulse-draw { animation: pulse-ring 2.2s infinite; }
+
+    /* Shake animation for hit */
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-6px); }
+      40% { transform: translateX(6px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+    .animate-shake { animation: shake 0.38s ease-in-out; }
+
+    /* Hide scrollbars cleanly */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Confetti canvas */
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 100;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-orange-500 selection:text-white">
+  <canvas id="confetti-canvas"></canvas>
+
+  <!-- Main Container -->
+  <div id="app" class="max-w-xl mx-auto min-h-screen flex flex-col px-3.5 py-4 pb-8 relative z-10">
+    <!-- Rendered dynamically by JS -->
+  </div>
+
+  <!-- Modal Root -->
+  <div id="modal-root"></div>
+
+  <!-- Toast Root -->
+  <div id="toast-root" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col gap-2 items-center w-full max-w-sm px-4"></div>
+
+  <script>
+    // =========================================================
+    // 1. DEFAULT OHANA DATA & CONSTANTS
+    // =========================================================
+    const AVATAR_COLORS = [
+      '#ff5f1f', '#ff2a85', '#00e5ff', '#ffd000',
+      '#a855f7', '#10b981', '#f43f5e', '#3b82f6',
+      '#fb923c', '#ec4899', '#14b8a6', '#eab308'
+    ];
+
+    const SUITS = [
+      { symbol: '♠', name: 'โพดำ', color: '#e2e8f0' },
+      { symbol: '♥', name: 'โพแดง', color: '#ff3b6b' },
+      { symbol: '♦', name: 'ข้าวหลามตัด', color: '#ff3b6b' },
+      { symbol: '♣', name: 'ดอกจิก', color: '#e2e8f0' }
+    ];
+
+    const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+
+    const DEFAULT_RULES = {
+      'A': {
+        title: 'โดนคนเดียว',
+        emoji: '🥃',
+        accent: '#ff5f1f',
+        desc: 'รับจบไปเต็มๆ คนเดียวแบบไม่ต้องง้อใคร!'
+      },
+      '2': {
+        title: 'หาเพื่อนโดนด้วย 1 คน',
+        emoji: '🤝',
+        accent: '#fb923c',
+        desc: 'ชวนเพื่อนรักในวงมาโดนเป็นเพื่อนอีก 1 คน (โดนด้วยกัน 2 คน)'
+      },
+      '3': {
+        title: 'หาเพื่อนโดนด้วย 2 คน',
+        emoji: '🔥',
+        accent: '#f43f5e',
+        desc: 'ทรีโอ้สุดมันส์! เลือกเพื่อนมาโดนพร้อมกันอีก 2 คน (รวม 3 คน)'
+      },
+      '4': {
+        title: 'เพื่อนฝั่งซ้ายโดน',
+        emoji: '👈',
+        accent: '#00e5ff',
+        desc: 'คนที่นั่งอยู่ฝั่งซ้ายมือของผู้จั่ว รับจบไปเต็มๆ!'
+      },
+      '5': {
+        title: 'ห้าเฮฮา โดนทุกคน!',
+        emoji: '🎉',
+        accent: '#ffd000',
+        desc: 'ชนแก้ว! ทุกคนในวงโดนพร้อมกันหมด ไม่มีใครรอด!'
+      },
+      '6': {
+        title: 'เพื่อนฝั่งขวาโดน',
+        emoji: '👉',
+        accent: '#38bdf8',
+        desc: 'คนที่นั่งอยู่ฝั่งขวามือของผู้จั่ว รับจบไปเต็มๆ!'
+      },
+      '7': {
+        title: 'ดวลปอด / บัดดี้',
+        emoji: '🫁',
+        accent: '#a855f7',
+        desc: 'เลือกคู่ประลอง 1 คน ลากเสียงยาวแข่งกัน! ใครแพ้โดน + ผูกผ้าพันคอ (คนแพ้ 7 ใบถัดไปจะกลายเป็นบัดดี้กัน)'
+      },
+      '8': {
+        title: 'Relax พักผ่อน',
+        emoji: '😌',
+        accent: '#10b981',
+        desc: 'รอดตัว! พักหายใจ หรือใช้สิทธิ์ลุกไปเข้าห้องน้ำได้ตามอัธยาศัย'
+      },
+      '9': {
+        title: 'มินิเกม!',
+        emoji: '🎲',
+        accent: '#ff2a85',
+        desc: 'เปิดการ์ดมินิเกมขึ้นมาเล่นทั้งวง ใครแพ้หรือตอบช้าสุด โดน!'
+      },
+      '10': {
+        title: 'เลอะ! โปะแป้ง',
+        emoji: '🤡',
+        accent: '#e879f9',
+        desc: 'เตรียมหน้าไว้ให้ดี! โดนโปะแป้ง (หรือทำบทลงโทษพิเศษของวง)'
+      },
+      'J': {
+        title: 'แจ๊คจับหน้า',
+        emoji: '🖐️',
+        accent: '#f59e0b',
+        desc: 'คุณคือ แจ๊ค! เมื่อไหร่ที่คุณเอามือจับหน้า ทุกคนต้องจับตาม ใครช้าสุดโดน! (ถือสิทธิ์จนกว่าจะมี J ใบใหม่)'
+      },
+      'Q': {
+        title: 'แหม่มเพื่อนไม่คบ',
+        emoji: '👑',
+        accent: '#ec4899',
+        desc: 'คุณคือ แหม่ม! ห้ามใครคุยหรือตอบคำถามที่คุณพูด ใครเผลอตอบโดนทันที! (ถือสิทธิ์จนกว่าจะมี Q ใบใหม่)'
+      },
+      'K': {
+        title: 'กฎพระราชา (King)',
+        emoji: '📜',
+        accent: '#ffd000',
+        desc: 'ทำตามกฎ K ที่ตกลงไว้ก่อนหน้า จากนั้นตั้งกฎ K ใหม่สำหรับคนจั่วใบถัดไป!'
+      }
+    };
+
+    const MINIGAMES = [
+      { title: 'ทายชื่อจังหวัดไทย', desc: 'ไล่พูดชื่อจังหวัดในประเทศไทยห้ามซ้ำ วนไปเรื่อยๆ ใครคิดไม่ออกใน 3 วิ หรือพูดซ้ำ โดน!' },
+      { title: 'หมวดเมนูอาหารตามสั่ง', desc: 'ไล่ชื่อเมนูอาหารตามสั่งห้ามซ้ำ ใครชะงักหรือพูดซ้ำ โดน!' },
+      { title: 'ห้ามพูดคำต้องห้าม', desc: 'ตั้งคำห้าม 1 คำ (เช่น "ใช่" หรือ "ไม่") แล้วผลัดกันถามคำถาม 1 รอบ ใครหลุดพูด โดน!' },
+      { title: 'ต่อคำพยางค์สุดท้าย', desc: 'เริ่มจากคำว่า "โอฮาน่า" คนต่อไปต้องต่อคำที่ขึ้นต้นด้วยพยางค์สุดท้าย (เช่น น่า-รัก → รัก-ษา) ใครตัน โดน!' },
+      { title: 'โหวตใครในวง...', desc: 'นับ 1-2-3 แล้วชี้พร้อมกัน: "ใครในวงมีโอกาสเมาหลับคนแรก?" คนโดนชี้เยอะสุด โดน! (ระวังกฎห้ามชี้นิ้ว ให้ใช้กำปั้น/พยักหน้าแทน!)' },
+      { title: 'หมวดยี่ห้อรถ / มอเตอร์ไซค์', desc: 'ไล่ชื่อยี่ห้อรถยนต์หรือมอเตอร์ไซค์ห้ามซ้ำ ใครคิดไม่ทัน โดน!' },
+      { title: 'หมวดชื่อสัตว์ 2 พยางค์', desc: 'ต้องเป็นชื่อสัตว์ที่มี 2 พยางค์เท่านั้น (เช่น แมว-น้ำ, สิง-โต, กระ-ต่าย) ใครผิดหรือซ้ำ โดน!' },
+      { title: 'นับเลขระเบิด 3', desc: 'นับ 1, 2, 3... วนไปเรื่อยๆ แต่เลขที่มี 3 หรือหาร 3 ลงตัว ห้ามพูดเลข ให้พูดว่า "โอฮาน่า!" แทน ใครพลาด โดน!' },
+      { title: 'จ้องตาห้ามกระพริบ', desc: 'คนจั่วเลือกคู่แข่ง 1 คน จ้องตากันห้ามกระพริบตาและห้ามขำ ใครหลุดก่อน โดน!' },
+      { title: 'หมวดชื่อเพลงดัง', desc: 'ไล่ชื่อเพลงไทยที่ทุกคนรู้จัก ห้ามซ้ำ ใครคิดไม่ออกใน 5 วิ โดน!' },
+      { title: 'ฉันไม่เคย... (Never Have I Ever)', desc: 'คนจั่วพูด 1 เรื่องที่ตัวเองไม่เคยทำ ใครในวงที่ "เคยทำ" ต้องโดนทั้งหมด!' },
+      { title: 'หมวดผลไม้', desc: 'ไล่ชื่อผลไม้ห้ามซ้ำ ใครชะงักเกิน 3 วิ หรือพูดซ้ำ โดน!' },
+      { title: 'เป่ายิ้งฉุบแพ้คัดออก', desc: 'คนจั่วเป่ายิ้งฉุบกับทุกคนในวงพร้อมกัน ใครแพ้คนจั่ว โดน! (ถ้าคนจั่วแพ้หมด คนจั่วโดนเอง!)' },
+      { title: 'หมวดสิ่งของในห้องน้ำ', desc: 'ไล่ชื่อสิ่งของที่อยู่ในห้องน้ำห้ามซ้ำ ใครตันก่อน โดน!' },
+      { title: 'บอกชื่อดารา / ยูทูบเบอร์ไทย', desc: 'ไล่ชื่อดาราหรือยูทูบเบอร์ไทยห้ามซ้ำ ใครคิดไม่ทัน โดน!' },
+      { title: 'คำถาม 5 วิ (3 อย่าง)', desc: 'คนฝั่งขวาถามโจทย์ "บอก 3 อย่าง..." ให้คนจั่วตอบให้ครบภายใน 5 วินาที ตอบไม่ทัน โดน!' },
+      { title: 'เสียงสัตว์ปริศนา', desc: 'คนจั่วทำเสียงสัตว์ 1 ตัว ถ้าไม่มีใครทายถูกภายใน 5 วิ คนจั่วโดน ถ้าทายถูก คนทายช้าสุด/ผิดโดน!' },
+      { title: 'หมวดประเทศทั่วโลก', desc: 'ไล่ชื่อประเทศห้ามซ้ำ วนรอบวงไปเรื่อยๆ ใครคิดไม่ออก โดน!' }
+    ];
+
+    const KING_SUGGESTIONS = [
+      'พูดลงท้ายด้วย "นะจ๊ะ" จนกว่า K ใบใหม่จะออก',
+      'ห้ามพูดคำว่า "กู / มึง" ใครหลุดโดน!',
+      'เวลาดื่มต้องยกนิ้วก้อยกระดก',
+      'ห้ามวางแก้วลงโต๊ะด้วยมือขวา',
+      'ต้องเรียกชื่อเพื่อนทุกคนนำหน้าด้วย "พี่ท่าน..."',
+      'ห้ามหัวเราะเห็นฟัน 1 รอบวง!'
+    ];
+
+    // =========================================================
+    // 2. SOUND ENGINE (Web Audio API - Zero external files)
+    // =========================================================
+    const Sound = {
+      ctx: null,
+      enabled: true,
+      init() {
+        if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+          this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      },
+      tone(freq, type, duration, vol = 0.14, delay = 0) {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime + delay);
+          gain.gain.setValueAtTime(vol, this.ctx.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + delay + duration);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(this.ctx.currentTime + delay);
+          osc.stop(this.ctx.currentTime + delay + duration);
+        } catch (e) {}
+      },
+      flip() {
+        this.tone(320, 'triangle', 0.08, 0.12, 0);
+        this.tone(540, 'sine', 0.12, 0.14, 0.06);
+      },
+      hit() {
+        this.tone(180, 'sawtooth', 0.12, 0.13, 0);
+        this.tone(120, 'square', 0.18, 0.12, 0.09);
+      },
+      party() {
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 'triangle', 0.16, 0.14, i * 0.07));
+      },
+      click() {
+        this.tone(660, 'sine', 0.04, 0.07, 0);
+      },
+      alarm() {
+        this.tone(880, 'square', 0.12, 0.1, 0);
+        this.tone(660, 'square', 0.16, 0.1, 0.13);
+      }
+    };
+
+    // =========================================================
+    // 3. CONFETTI ENGINE
+    // =========================================================
+    const Confetti = {
+      particles: [],
+      running: false,
+      burst(count = 65) {
+        const canvas = document.getElementById('confetti-canvas');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        const colors = ['#ffd000', '#ff5f1f', '#ff2a85', '#00e5ff', '#a855f7', '#10b981'];
+        for (let i = 0; i < count; i++) {
+          this.particles.push({
+            x: canvas.width / 2 + (Math.random() - 0.5) * 140,
+            y: canvas.height * 0.42,
+            vx: (Math.random() - 0.5) * 14,
+            vy: -Math.random() * 13 - 4,
+            size: Math.random() * 7 + 4,
+            color: colors[Math.floor(Math.random() * colors.length)],
+            rot: Math.random() * 360,
+            vrot: (Math.random() - 0.5) * 14,
+            life: 1
+          });
+        }
+        if (!this.running) {
+          this.running = true;
+          const loop = () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            this.particles = this.particles.filter(p => p.life > 0.02);
+            this.particles.forEach(p => {
+              p.x += p.vx;
+              p.y += p.vy;
+              p.vy += 0.36;
+              p.rot += p.vrot;
+              p.life -= 0.013;
+              ctx.save();
+              ctx.globalAlpha = Math.max(0, p.life);
+              ctx.translate(p.x, p.y);
+              ctx.rotate((p.rot * Math.PI) / 180);
+              ctx.fillStyle = p.color;
+              ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
+              ctx.restore();
+            });
+            if (this.particles.length > 0) {
+              requestAnimationFrame(loop);
+            } else {
+              this.running = false;
+              ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+          };
+          requestAnimationFrame(loop);
+        }
+      }
+    };
+
+    // =========================================================
+    // 4. APPLICATION STATE & STORAGE
+    // =========================================================
+    const STORAGE_KEY = 'ohana_card_game_v1';
+
+    function loadSavedConfig() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        return JSON.parse(raw);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveConfig() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          players: state.players.map(p => ({ id: p.id, name: p.name, color: p.color })),
+          penaltyLabel: state.penaltyLabel,
+          initialKingRule: state.initialKingRule,
+          rules: state.rules
+        }));
+      } catch (e) {}
+    }
+
+    const saved = loadSavedConfig();
+
+    const state = {
+      screen: 'lobby', // 'lobby' | 'play' | 'summary'
+      players: saved?.players?.length ? saved.players.map(p => ({ ...p, hits: 0, foulHits: 0 })) : [
+        { id: 'p1', name: 'อาร์ม', color: AVATAR_COLORS[0], hits: 0, foulHits: 0 },
+        { id: 'p2', name: 'อู๊ด', color: AVATAR_COLORS[1], hits: 0, foulHits: 0 },
+        { id: 'p3', name: 'บิ๊ก', color: AVATAR_COLORS[2], hits: 0, foulHits: 0 },
+        { id: 'p4', name: 'ปกป้อง', color: AVATAR_COLORS[3], hits: 0, foulHits: 0 }
+      ],
+      penaltyLabel: saved?.penaltyLabel || 'โดน 1 ช็อต / ดื่มน้ำเอเวอเรสต์',
+      initialKingRule: saved?.initialKingRule || 'ห้ามพูดคำว่า "กู / มึง" ใครหลุดโดน!',
+      rules: saved?.rules ? { ...DEFAULT_RULES, ...saved.rules } : JSON.parse(JSON.stringify(DEFAULT_RULES)),
+
+      // Game runtime state
+      deck: [],
+      discard: [],
+      currentPlayerIndex: 0,
+      direction: 1, // 1 = clockwise, -1 = counter-clockwise
+      drawnCard: null, // { rank, suit }
+      isFlipped: false,
+      selectedTargets: [], // player ids chosen for 2, 3, 7, 9
+      currentMinigame: null,
+      nextKingInput: '',
+      turnResolved: false,
+
+      // Live status holders
+      jackHolderId: null,
+      queenHolderId: null,
+      buddyIds: [], // last 1 or 2 losers of card 7
+      currentKingRule: '',
+
+      // History log
+      history: []
+    };
+
+    // =========================================================
+    // 5. HELPERS
+    // =========================================================
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(msg, tone = 'orange') {
+      const root = document.getElementById('toast-root');
+      const el = document.createElement('div');
+      const colorMap = {
+        orange: 'bg-orange-500/95 text-white border-orange-300/50',
+        pink: 'bg-pink-600/95 text-white border-pink-300/50',
+        emerald: 'bg-emerald-600/95 text-white border-emerald-300/50',
+        gold: 'bg-amber-400/95 text-slate-950 border-amber-200'
+      };
+      el.className = `px-4 py-2.5 rounded-2xl border shadow-xl text-sm font-bold tracking-wide transition-all duration-300 transform translate-y-0 opacity-100 ${colorMap[tone] || colorMap.orange}`;
+      el.textContent = msg;
+      root.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-10px)';
+        setTimeout(() => el.remove(), 300);
+      }, 2100);
+    }
+
+    function getPlayer(id) {
+      return state.players.find(p => p.id === id);
+    }
+
+    function getLeftNeighbor(idx) {
+      const n = state.players.length;
+      return state.players[(idx - 1 + n) % n];
+    }
+
+    function getRightNeighbor(idx) {
+      const n = state.players.length;
+      return state.players[(idx + 1) % n];
+    }
+
+    function buildShuffledDeck() {
+      const d = [];
+      for (const suit of SUITS) {
+        for (const rank of RANKS) {
+          d.push({ rank, suit });
+        }
+      }
+      // Fisher-Yates shuffle
+      for (let i = d.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [d[i], d[j]] = [d[j], d[i]];
+      }
+      return d;
+    }
+
+    function recordHit(playerIds, reason, isFoul = false) {
+      const names = [];
+      playerIds.forEach(id => {
+        const p = getPlayer(id);
+        if (p) {
+          p.hits += 1;
+          if (isFoul) p.foulHits += 1;
+          names.push(p.name);
+        }
+      });
+      if (names.length) {
+        state.history.unshift({
+          time: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+          text: `${names.join(', ')} โดน! (${reason})`
+        });
+      }
+    }
+
+    // =========================================================
+    // 6. CORE ACTIONS
+    // =========================================================
+    function addPlayer(nameStr) {
+      const name = (nameStr || '').trim();
+      if (!name) return;
+      if (state.players.length >= 16) {
+        showToast('ผู้เล่นสูงสุด 16 คนครับ', 'pink');
+        return;
+      }
+      const id = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      const color = AVATAR_COLORS[state.players.length % AVATAR_COLORS.length];
+      state.players.push({ id, name, color, hits: 0, foulHits: 0 });
+      saveConfig();
+      Sound.click();
+      render();
+    }
+
+    function removePlayer(id) {
+      state.players = state.players.filter(p => p.id !== id);
+      saveConfig();
+      Sound.click();
+      render();
+    }
+
+    function movePlayer(index, delta) {
+      const target = index + delta;
+      if (target < 0 || target >= state.players.length) return;
+      [state.players[index], state.players[target]] = [state.players[target], state.players[index]];
+      saveConfig();
+      Sound.click();
+      render();
+    }
+
+    function loadSamplePlayers() {
+      const sample = ['อาร์ม', 'อู๊ด', 'บิ๊ก', 'ปกป้อง', 'ดิ๊ว', 'ซาบอล'];
+      state.players = sample.map((name, i) => ({
+        id: 'sample_' + i,
+        name,
+        color: AVATAR_COLORS[i % AVATAR_COLORS.length],
+        hits: 0,
+        foulHits: 0
+      }));
+      saveConfig();
+      Sound.click();
+      showToast('โหลดแก๊งตัวอย่าง 6 คนเรียบร้อย!', 'gold');
+      render();
+    }
+
+    function startGame() {
+      if (state.players.length < 2) {
+        showToast('เพิ่มผู้เล่นอย่างน้อย 2 คนก่อนเริ่มเกมนะครับ!', 'pink');
+        return;
+      }
+      state.players.forEach(p => { p.hits = 0; p.foulHits = 0; });
+      state.deck = buildShuffledDeck();
+      state.discard = [];
+      state.currentPlayerIndex = 0;
+      state.direction = 1;
+      state.drawnCard = null;
+      state.isFlipped = false;
+      state.selectedTargets = [];
+      state.currentMinigame = null;
+      state.nextKingInput = '';
+      state.turnResolved = false;
+      state.jackHolderId = null;
+      state.queenHolderId = null;
+      state.buddyIds = [];
+      state.currentKingRule = state.initialKingRule || 'ตั้งกฎตามใจชอบ!';
+      state.history = [];
+      state.screen = 'play';
+      saveConfig();
+      Sound.party();
+      render();
+    }
+
+    function drawCard() {
+      if (state.isFlipped) return;
+      if (state.deck.length === 0) {
+        finishGame();
+        return;
+      }
+      const card = state.deck.pop();
+      state.drawnCard = card;
+      state.discard.push(card);
+      state.selectedTargets = [];
+      state.currentMinigame = null;
+      state.nextKingInput = '';
+      state.turnResolved = false;
+
+      const currentPlayer = state.players[state.currentPlayerIndex];
+
+      // Immediate status updates for J / Q
+      if (card.rank === 'J') {
+        state.jackHolderId = currentPlayer.id;
+        state.history.unshift({
+          time: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+          text: `${currentPlayer.name} จั่วได้ J แจ๊คจับหน้า!`
+        });
+      } else if (card.rank === 'Q') {
+        state.queenHolderId = currentPlayer.id;
+        state.history.unshift({
+          time: new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
+          text: `${currentPlayer.name} จั่วได้ Q แหม่มเพื่อนไม่คบ!`
+        });
+      } else if (card.rank === '9') {
+        // Auto pick a random minigame
+        state.currentMinigame = MINIGAMES[Math.floor(Math.random() * MINIGAMES.length)];
+      }
+
+      // Render card front first while unflipped, then trigger 3D flip transition
+      state.isFlipped = true;
+      Sound.flip();
+      if (card.rank === '5') {
+        setTimeout(() => {
+          Sound.party();
+          Confetti.burst(55);
+        }, 260);
+      }
+      render(true);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const inner = document.querySelector('.card-inner');
+          if (inner) inner.classList.add('is-flipped');
+        });
+      });
+    }
+
+    function toggleTargetSelection(playerId, maxSelect) {
+      Sound.click();
+      const idx = state.selectedTargets.indexOf(playerId);
+      if (idx >= 0) {
+        state.selectedTargets.splice(idx, 1);
+      } else {
+        if (maxSelect === 1) {
+          state.selectedTargets = [playerId];
+        } else if (state.selectedTargets.length < maxSelect) {
+          state.selectedTargets.push(playerId);
+        } else {
+          showToast(`เลือกได้สูงสุด ${maxSelect} คนครับ`, 'orange');
+          return;
+        }
+      }
+      render();
+    }
+
+    function rerollMinigame() {
+      Sound.flip();
+      let next = MINIGAMES[Math.floor(Math.random() * MINIGAMES.length)];
+      if (MINIGAMES.length > 1 && state.currentMinigame && next.title === state.currentMinigame.title) {
+        next = MINIGAMES[(MINIGAMES.indexOf(next) + 1) % MINIGAMES.length];
+      }
+      state.currentMinigame = next;
+      render();
+    }
+
+    function resolveTurnAndNext(hitPlayerIds = [], reason = '', extraAction = null) {
+      if (hitPlayerIds.length > 0) {
+        recordHit(hitPlayerIds, reason, false);
+        Sound.hit();
+      } else {
+        Sound.click();
+      }
+      if (extraAction) extraAction();
+
+      // Advance turn
+      const n = state.players.length;
+      state.currentPlayerIndex = (state.currentPlayerIndex + state.direction + n) % n;
+      state.drawnCard = null;
+      state.isFlipped = false;
+      state.selectedTargets = [];
+      state.currentMinigame = null;
+      state.nextKingInput = '';
+
+      if (state.deck.length === 0) {
+        showToast('จั่วครบ 52 ใบแล้ว! ไปดูสรุปผลกันเลย 🏆', 'gold');
+        finishGame();
+        return;
+      }
+      render();
+    }
+
+    function finishGame() {
+      state.screen = 'summary';
+      Sound.party();
+      Confetti.burst(90);
+      render();
+    }
+
+    function toggleDirection() {
+      state.direction *= -1;
+      Sound.click();
+      showToast(state.direction === 1 ? 'สลับทิศทาง: ↻ ตามเข็มนาฬิกา' : 'สลับทิศทาง: ↺ ทวนเข็มนาฬิกา', 'orange');
+      render();
+    }
+
+    function toggleSound() {
+      Sound.enabled = !Sound.enabled;
+      if (Sound.enabled) Sound.click();
+      render();
+    }
+
+    // =========================================================
+    // 7. MODALS (Rules Editor, Foul Hit, Lung Duel, History)
+    // =========================================================
+    function closeModal() {
+      if (lungDuelInterval) {
+        clearInterval(lungDuelInterval);
+        lungDuelInterval = null;
+      }
+      document.getElementById('modal-root').innerHTML = '';
+    }
+
+    function openRulesEditorModal() {
+      Sound.click();
+      const rows = RANKS.map(r => {
+        const rule = state.rules[r];
+        return `
+          <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-700/70 space-y-2">
+            <div class="flex items-center gap-2">
+              <span class="w-9 h-9 rounded-xl flex items-center justify-center font-black text-base bg-slate-800 border border-slate-600" style="color:${rule.accent}">${r}</span>
+              <input data-rank="${r}" data-field="title" type="text" value="${escapeHtml(rule.title)}"
+                class="flex-1 bg-slate-950/80 border border-slate-700 rounded-xl px-3 py-1.5 text-sm font-bold text-white focus:outline-none focus:border-orange-500" />
+            </div>
+            <textarea data-rank="${r}" data-field="desc" rows="2"
+              class="w-full bg-slate-950/80 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-orange-500">${escapeHtml(rule.desc)}</textarea>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-lg max-h-[88vh] bg-[#131320] border border-slate-700 rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 class="text-lg font-extrabold text-white">⚙️ แก้ไขกติกาไพ่ A–K</h3>
+                <p class="text-xs text-slate-400">ปรับข้อความให้เข้ากับแก๊งของคุณได้เลย</p>
+              </div>
+              <button onclick="closeModal()" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center font-bold">✕</button>
+            </div>
+            <div id="rules-editor-body" class="p-4 overflow-y-auto space-y-3 flex-1">
+              ${rows}
+            </div>
+            <div class="p-4 border-t border-slate-800 flex gap-2.5 bg-[#0f0f1a]">
+              <button onclick="resetDefaultRules()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold">รีเซ็ตต้นฉบับ</button>
+              <button onclick="saveEditedRules()" class="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-pink-600 text-white text-sm font-extrabold shadow-lg">บันทึกกติกา</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function resetDefaultRules() {
+      state.rules = JSON.parse(JSON.stringify(DEFAULT_RULES));
+      saveConfig();
+      Sound.click();
+      showToast('รีเซ็ตเป็นกติกา OHANA ต้นฉบับแล้ว', 'emerald');
+      openRulesEditorModal();
+    }
+
+    function saveEditedRules() {
+      const container = document.getElementById('rules-editor-body');
+      container.querySelectorAll('[data-rank]').forEach(el => {
+        const r = el.getAttribute('data-rank');
+        const field = el.getAttribute('data-field');
+        if (state.rules[r] && el.value.trim()) {
+          state.rules[r][field] = el.value.trim();
+        }
+      });
+      saveConfig();
+      Sound.party();
+      showToast('บันทึกกติกาเรียบร้อย!', 'emerald');
+      closeModal();
+      render();
+    }
+
+    // Quick Foul Modal (ชี้นิ้ว / ตบมือ / จับหน้าช้า / คุยกับแหม่ม)
+    let foulReason = 'เผลอชี้นิ้ว / ตบมือ';
+    function openFoulModal() {
+      Sound.alarm();
+      foulReason = 'เผลอชี้นิ้ว / ตบมือ';
+      renderFoulModal();
+    }
+
+    function renderFoulModal() {
+      const reasons = [
+        'เผลอชี้นิ้ว / ตบมือ',
+        'จับหน้าช้าสุด (J)',
+        'เผลอคุยกับแหม่ม (Q)',
+        'ผิดกฎพระราชา (K)'
+      ];
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-md bg-[#161324] border border-pink-500/50 rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-lg font-extrabold text-pink-400">🚨 จับคนทำผิดกติกา!</h3>
+                <p class="text-xs text-slate-400">เลือกสาเหตุแล้วจิ้มชื่อคนโดนได้เลย</p>
+              </div>
+              <button onclick="closeModal()" class="w-9 h-9 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${reasons.map(r => `
+                <button onclick="foulReason='${r}'; renderFoulModal()"
+                  class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${foulReason === r ? 'bg-pink-600 text-white border-pink-400' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                  ${r}
+                </button>
+              `).join('')}
+            </div>
+            <div class="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto">
+              ${state.players.map(p => `
+                <button onclick="applyFoulHit('${p.id}')"
+                  class="flex items-center gap-2.5 p-3 rounded-2xl bg-slate-900/90 hover:bg-pink-600/20 border border-slate-700 hover:border-pink-500 transition text-left">
+                  <span class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-slate-950 shrink-0" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-sm font-bold text-white truncate">${escapeHtml(p.name)}</div>
+                    <div class="text-xs text-slate-400">โดนแล้ว ${p.hits} ครั้ง</div>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function applyFoulHit(playerId) {
+      const p = getPlayer(playerId);
+      if (!p) return;
+      recordHit([playerId], foulReason, true);
+      Sound.hit();
+      showToast(`🚨 ${p.name} โดน +1 (${foulReason})`, 'pink');
+      closeModal();
+      render();
+    }
+
+    // History & Reference Rules Modal
+    function openInfoModal(tab = 'rules') {
+      Sound.click();
+      const rulesHtml = RANKS.map(r => {
+        const rule = state.rules[r];
+        return `
+          <div class="flex items-start gap-3 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800">
+            <div class="w-9 h-9 rounded-lg flex items-center justify-center font-black text-base shrink-0 bg-slate-800" style="color:${rule.accent}">${r}</div>
+            <div class="min-w-0">
+              <div class="text-sm font-bold text-white">${rule.emoji} ${escapeHtml(rule.title)}</div>
+              <div class="text-xs text-slate-400 leading-relaxed">${escapeHtml(rule.desc)}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const scoresHtml = [...state.players].sort((a, b) => b.hits - a.hits).map((p, i) => `
+        <div class="flex items-center justify-between p-3 rounded-xl bg-slate-900/80 border border-slate-800">
+          <div class="flex items-center gap-2.5">
+            <span class="text-xs font-black text-slate-500 w-5">#${i + 1}</span>
+            <span class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-slate-950" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
+            <span class="text-sm font-bold text-white">${escapeHtml(p.name)}</span>
+          </div>
+          <span class="px-3 py-1 rounded-full bg-orange-500/20 text-orange-300 text-xs font-extrabold">🔥 ${p.hits} ครั้ง</span>
+        </div>
+      `).join('');
+
+      const historyHtml = state.history.length
+        ? state.history.map(h => `
+            <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
+              <span class="text-slate-500 font-mono shrink-0">${h.time}</span>
+              <span class="text-slate-200">${escapeHtml(h.text)}</span>
+            </div>
+          `).join('')
+        : '<div class="text-center py-8 text-slate-500 text-sm">ยังไม่มีประวัติการโดนในรอบนี้</div>';
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-lg max-h-[85vh] bg-[#131320] border border-slate-700 rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+              <div class="flex gap-1.5">
+                <button onclick="openInfoModal('rules')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${tab==='rules' ? 'bg-orange-500 text-white' : 'bg-slate-800 text-slate-300'}">📖 กติกา A–K</button>
+                <button onclick="openInfoModal('scores')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${tab==='scores' ? 'bg-orange-500 text-white' : 'bg-slate-800 text-slate-300'}">🔥 คะแนน</button>
+                <button onclick="openInfoModal('history')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${tab==='history' ? 'bg-orange-500 text-white' : 'bg-slate-800 text-slate-300'}">🕒 ประวัติ</button>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+            <div class="p-4 overflow-y-auto space-y-2 flex-1">
+              ${tab === 'rules' ? rulesHtml : tab === 'scores' ? scoresHtml : historyHtml}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Lung Duel Stopwatch Modal (Card 7)
+    let lungDuelInterval = null;
+    let lungDuelState = {
+      p1Id: null,
+      p2Id: null,
+      p1Time: 0,
+      p2Time: 0,
+      activeSide: null, // 1 or 2
+      startTs: 0
+    };
+
+    function openLungDuelModal() {
+      Sound.click();
+      const drawer = state.players[state.currentPlayerIndex];
+      const others = state.players.filter(p => p.id !== drawer.id);
+      lungDuelState = {
+        p1Id: drawer.id,
+        p2Id: others[0]?.id || drawer.id,
+        p1Time: 0,
+        p2Time: 0,
+        activeSide: null,
+        startTs: 0
+      };
+      renderLungDuelModal();
+    }
+
+    function toggleLungTimer(side) {
+      if (lungDuelState.activeSide === side) {
+        // Stop
+        clearInterval(lungDuelInterval);
+        lungDuelInterval = null;
+        const elapsed = (performance.now() - lungDuelState.startTs) / 1000;
+        if (side === 1) lungDuelState.p1Time = elapsed;
+        else lungDuelState.p2Time = elapsed;
+        lungDuelState.activeSide = null;
+        Sound.click();
+        renderLungDuelModal();
+      } else {
+        // Start
+        if (lungDuelInterval) clearInterval(lungDuelInterval);
+        lungDuelState.activeSide = side;
+        lungDuelState.startTs = performance.now();
+        Sound.flip();
+        lungDuelInterval = setInterval(() => {
+          const el = document.getElementById(side === 1 ? 'lung-t1' : 'lung-t2');
+          if (el) {
+            const t = (performance.now() - lungDuelState.startTs) / 1000;
+            el.textContent = t.toFixed(2) + ' วิ';
+          }
+        }, 40);
+        renderLungDuelModal();
+      }
+    }
+
+    function confirmLungDuelLoser(loserId) {
+      const loser = getPlayer(loserId);
+      if (!loser) return;
+      // Update Buddy 7 pair (keep up to 2 most recent losers)
+      const filtered = state.buddyIds.filter(id => id !== loserId);
+      filtered.push(loserId);
+      if (filtered.length > 2) filtered.shift();
+      state.buddyIds = filtered;
+      closeModal();
+      resolveTurnAndNext([loserId], 'แพ้ดวลปอด (ไพ่ 7)');
+      showToast(`🫁 ${loser.name} แพ้ดวลปอด! ติดผ้าพันคอ/บัดดี้ 7`, 'pink');
+    }
+
+    function renderLungDuelModal() {
+      const p1 = getPlayer(lungDuelState.p1Id);
+      const p2 = getPlayer(lungDuelState.p2Id);
+      const others = state.players.filter(p => p.id !== p1.id);
+
+      let autoLoserId = null;
+      if (lungDuelState.p1Time > 0 && lungDuelState.p2Time > 0 && !lungDuelState.activeSide) {
+        autoLoserId = lungDuelState.p1Time < lungDuelState.p2Time ? p1.id : p2.id;
+      }
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this && !lungDuelState.activeSide) closeModal()">
+          <div class="w-full max-w-md bg-[#151226] border border-purple-500/60 rounded-t-3xl sm:rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-lg font-extrabold text-purple-300">🫁 ดวลปอด! (ไพ่ 7)</h3>
+                <p class="text-xs text-slate-400">ลากเสียง "อาาาาา~" ใครยาวกว่าชนะ ใครสั้นกว่าโดน!</p>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 font-bold block mb-1.5">เลือกคู่ประลองกับ ${escapeHtml(p1.name)}:</label>
+              <div class="flex flex-wrap gap-1.5">
+                ${others.map(o => `
+                  <button onclick="lungDuelState.p2Id='${o.id}'; lungDuelState.p2Time=0; renderLungDuelModal()"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold border ${lungDuelState.p2Id===o.id ? 'bg-purple-600 text-white border-purple-300' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                    ${escapeHtml(o.name)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div class="p-3.5 rounded-2xl bg-slate-900/90 border ${lungDuelState.activeSide===1 ? 'border-orange-400 neon-orange' : 'border-slate-700'} text-center space-y-2.5">
+                <div class="text-xs font-bold text-slate-400">ผู้ท้าดวล</div>
+                <div class="text-base font-extrabold text-white truncate">${escapeHtml(p1.name)}</div>
+                <div id="lung-t1" class="text-2xl font-black font-mono text-orange-400">${lungDuelState.p1Time.toFixed(2)} วิ</div>
+                <button onclick="toggleLungTimer(1)"
+                  class="w-full py-2.5 rounded-xl text-xs font-extrabold ${lungDuelState.activeSide===1 ? 'bg-red-600 text-white' : 'bg-orange-500 text-white'}">
+                  ${lungDuelState.activeSide===1 ? '⏹ หยุดเวลา!' : '▶ เริ่มลากเสียง'}
+                </button>
+              </div>
+
+              <div class="p-3.5 rounded-2xl bg-slate-900/90 border ${lungDuelState.activeSide===2 ? 'border-cyan-400 neon-cyan' : 'border-slate-700'} text-center space-y-2.5">
+                <div class="text-xs font-bold text-slate-400">คู่ประลอง</div>
+                <div class="text-base font-extrabold text-white truncate">${escapeHtml(p2.name)}</div>
+                <div id="lung-t2" class="text-2xl font-black font-mono text-cyan-400">${lungDuelState.p2Time.toFixed(2)} วิ</div>
+                <button onclick="toggleLungTimer(2)"
+                  class="w-full py-2.5 rounded-xl text-xs font-extrabold ${lungDuelState.activeSide===2 ? 'bg-red-600 text-white' : 'bg-cyan-600 text-white'}">
+                  ${lungDuelState.activeSide===2 ? '⏹ หยุดเวลา!' : '▶ เริ่มลากเสียง'}
+                </button>
+              </div>
+            </div>
+
+            ${autoLoserId ? `
+              <div class="p-3 rounded-2xl bg-pink-600/20 border border-pink-500/50 text-center space-y-2">
+                <div class="text-sm font-extrabold text-pink-300">
+                  ผู้แพ้คือ ${escapeHtml(getPlayer(autoLoserId).name)}!
+                </div>
+                <button onclick="confirmLungDuelLoser('${autoLoserId}')"
+                  class="w-full py-2.5 rounded-xl bg-gradient-to-r from-pink-600 to-orange-500 text-white text-sm font-extrabold">
+                  บันทึก ${escapeHtml(getPlayer(autoLoserId).name)} โดน + ติดบัดดี้ 7
+                </button>
+              </div>
+            ` : `
+              <div class="pt-1 flex gap-2">
+                <button onclick="confirmLungDuelLoser('${p1.id}')" class="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">${escapeHtml(p1.name)} แพ้</button>
+                <button onclick="confirmLungDuelLoser('${p2.id}')" class="flex-1 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200">${escapeHtml(p2.name)} แพ้</button>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================
+    // 8. SCREEN RENDERERS
+    // =========================================================
+    function renderLobby() {
+      return `
+        <header class="text-center pt-2 pb-5">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-300 text-xs font-bold mb-2">
+            🔥 PARTY CARD GAME • 52 ใบ
+          </div>
+          <h1 class="text-4xl font-black tracking-tight text-gradient-ohana leading-tight">OHANA CARD</h1>
+          <p class="text-xs text-slate-400 mt-1">เกมการ์ดโอฮาน่า ใส่ชื่อให้ครบวง แล้วผลัดกันกดสุ่มทีละคน!</p>
+        </header>
+
+        <!-- Player Setup Card -->
+        <section class="bg-[#141422]/95 border border-slate-800 rounded-3xl p-4 shadow-xl space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-extrabold text-white flex items-center gap-2">
+              👥 รายชื่อผู้เล่น <span class="px-2 py-0.5 rounded-full bg-slate-800 text-orange-400 text-xs">${state.players.length} คน</span>
+            </h2>
+            <button onclick="loadSamplePlayers()" class="text-xs font-bold text-cyan-400 hover:text-cyan-300 underline underline-offset-2">
+              ใช้แก๊งตัวอย่าง 6 คน
+            </button>
+          </div>
+
+          <form onsubmit="event.preventDefault(); const inp=document.getElementById('new-player-input'); addPlayer(inp.value); inp.value=''; inp.focus();" class="flex gap-2">
+            <input id="new-player-input" type="text" placeholder="พิมพ์ชื่อเพื่อนแล้วกดเพิ่ม..." maxlength="20"
+              class="flex-1 bg-slate-950/90 border border-slate-700 rounded-2xl px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-orange-500" />
+            <button type="submit" class="px-4 py-2.5 rounded-2xl bg-orange-500 hover:bg-orange-400 text-white text-sm font-extrabold shrink-0 transition">
+              + เพิ่ม
+            </button>
+          </form>
+
+          <p class="text-xs text-slate-400">
+            💡 เรียงลำดับตามที่นั่งจริง (บน → ล่าง = ตามเข็ม) เพื่อให้ไพ่ <strong class="text-cyan-300">4 ซ้ายโดน</strong> และ <strong class="text-cyan-300">6 ขวาโดน</strong> ชี้ชื่อถูกคน
+          </p>
+
+          <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+            ${state.players.length === 0 ? `
+              <div class="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-2xl">
+                ยังไม่มีผู้เล่น เพิ่มชื่อเพื่อนอย่างน้อย 2 คนได้เลย
+              </div>
+            ` : state.players.map((p, i) => `
+              <div class="flex items-center gap-2.5 bg-slate-900/85 border border-slate-800 rounded-2xl px-3 py-2">
+                <span class="text-xs font-mono text-slate-500 w-4">${i + 1}</span>
+                <span class="w-8 h-8 rounded-full flex items-center justify-center text-xs font-black text-slate-950 shrink-0" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
+                <span class="flex-1 text-sm font-bold text-white truncate">${escapeHtml(p.name)}</span>
+                <div class="flex items-center gap-1">
+                  <button onclick="movePlayer(${i}, -1)" ${i === 0 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-30 text-xs font-bold">↑</button>
+                  <button onclick="movePlayer(${i}, 1)" ${i === state.players.length - 1 ? 'disabled' : ''} class="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-30 text-xs font-bold">↓</button>
+                  <button onclick="removePlayer('${p.id}')" class="w-7 h-7 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/30 text-xs font-bold ml-1">✕</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+
+        <!-- Game Settings -->
+        <section class="mt-3.5 bg-[#141422]/95 border border-slate-800 rounded-3xl p-4 shadow-xl space-y-3">
+          <div>
+            <label class="text-xs font-bold text-slate-300 block mb-1">🥃 บทลงโทษหลักของวง</label>
+            <input type="text" value="${escapeHtml(state.penaltyLabel)}"
+              oninput="state.penaltyLabel=this.value; saveConfig();"
+              class="w-full bg-slate-950/90 border border-slate-700 rounded-2xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-orange-500" />
+          </div>
+          <div>
+            <label class="text-xs font-bold text-slate-300 block mb-1">📜 กฎไพ่ K (พระราชา) ใบแรกก่อนเริ่มเกม</label>
+            <input type="text" value="${escapeHtml(state.initialKingRule)}"
+              oninput="state.initialKingRule=this.value; saveConfig();"
+              class="w-full bg-slate-950/90 border border-slate-700 rounded-2xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-amber-400" />
+          </div>
+          <button onclick="openRulesEditorModal()" class="w-full py-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center justify-center gap-2 transition">
+            ⚙️ แก้ไขกติกาไพ่ A–K เอง (ต้นฉบับ OHANA)
+          </button>
+        </section>
+
+        <!-- Global Reminder -->
+        <div class="mt-3.5 px-4 py-2.5 rounded-2xl bg-pink-500/10 border border-pink-500/30 text-xs text-pink-200 flex items-center gap-2">
+          <span class="text-base">☝️</span>
+          <span><strong>กฎกลาง OHANA:</strong> ห้ามชี้นิ้ว ห้ามตบมือ ต้องหุบมือตลอด! ใครเผลอโดนทันที</span>
+        </div>
+
+        <!-- Start CTA -->
+        <div class="mt-5">
+          <button onclick="startGame()"
+            class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 via-pink-600 to-amber-500 text-white text-lg font-black tracking-wide shadow-2xl neon-orange active:scale-[0.98] transition">
+            🃏 เริ่มสับไพ่เปิดวงเลย!
+          </button>
+        </div>
+      `;
+    }
+
+    function renderActionPanel(card, drawer) {
+      const rank = card.rank;
+
+      // A or 10: Drawer gets hit
+      if (rank === 'A' || rank === '10') {
+        const label = rank === 'A' ? 'โดนคนเดียว (A)' : 'เลอะโปะแป้ง (10)';
+        return `
+          <div class="space-y-2.5">
+            <div class="p-3 rounded-2xl bg-orange-500/15 border border-orange-500/40 text-center">
+              <div class="text-xs text-orange-300 font-bold">คนโดนรอบนี้</div>
+              <div class="text-lg font-black text-white">${escapeHtml(drawer.name)} 🔥</div>
+            </div>
+            <button onclick="resolveTurnAndNext(['${drawer.id}'], '${label}')"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-extrabold text-sm shadow-lg active:scale-[0.98] transition">
+              บันทึก ${escapeHtml(drawer.name)} โดน (+1) & คนถัดไป →
+            </button>
+          </div>
+        `;
+      }
+
+      // 4 (Left) or 6 (Right)
+      if (rank === '4' || rank === '6') {
+        const victim = rank === '4'
+          ? getLeftNeighbor(state.currentPlayerIndex)
+          : getRightNeighbor(state.currentPlayerIndex);
+        const dirText = rank === '4' ? 'เพื่อนฝั่งซ้าย (ไพ่ 4)' : 'เพื่อนฝั่งขวา (ไพ่ 6)';
+        return `
+          <div class="space-y-2.5">
+            <div class="p-3 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 text-center">
+              <div class="text-xs text-cyan-300 font-bold">${dirText}</div>
+              <div class="text-lg font-black text-white">${escapeHtml(victim.name)} โดนเต็มๆ! 🎯</div>
+            </div>
+            <button onclick="resolveTurnAndNext(['${victim.id}'], '${dirText}')"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-extrabold text-sm shadow-lg active:scale-[0.98] transition">
+              บันทึก ${escapeHtml(victim.name)} โดน (+1) & คนถัดไป →
+            </button>
+          </div>
+        `;
+      }
+
+      // 5: Everyone!
+      if (rank === '5') {
+        const allIds = state.players.map(p => `'${p.id}'`).join(',');
+        return `
+          <div class="space-y-2.5">
+            <div class="p-3 rounded-2xl bg-amber-400/20 border border-amber-400/50 text-center">
+              <div class="text-sm font-black text-amber-300">🎉 ห้าเฮฮา! ชนแก้วโดนทั้งวง ${state.players.length} คน!</div>
+            </div>
+            <button onclick="resolveTurnAndNext([${allIds}], 'ห้าเฮฮา โดนทุกคน (ไพ่ 5)')"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm shadow-lg active:scale-[0.98] transition">
+              บันทึกโดนทุกคน (+1) & คนถัดไป →
+            </button>
+          </div>
+        `;
+      }
+
+      // 2 or 3: Pick 1 or 2 buddies to drink with drawer
+      if (rank === '2' || rank === '3') {
+        const need = rank === '2' ? 1 : 2;
+        const others = state.players.filter(p => p.id !== drawer.id);
+        const maxSelectable = Math.min(need, others.length);
+        const chosenIds = [drawer.id, ...state.selectedTargets];
+        const ready = state.selectedTargets.length === maxSelectable;
+        return `
+          <div class="space-y-2.5">
+            <div class="text-xs font-bold text-slate-300 text-center">
+              เลือกเพื่อนมาโดนพร้อม <strong class="text-orange-400">${escapeHtml(drawer.name)}</strong> อีก ${maxSelectable} คน (${state.selectedTargets.length}/${maxSelectable}):
+            </div>
+            <div class="flex flex-wrap justify-center gap-1.5">
+              ${others.map(p => {
+                const active = state.selectedTargets.includes(p.id);
+                return `
+                  <button onclick="toggleTargetSelection('${p.id}', ${maxSelectable})"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-orange-500 text-white border-orange-300 scale-105' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                    ${active ? '✓ ' : ''}${escapeHtml(p.name)}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+            <button ${ready ? '' : 'disabled'} onclick="resolveTurnAndNext(${JSON.stringify(chosenIds).replace(/"/g, "'")}, 'ไพ่ ${rank} ลากเพื่อนโดน')"
+              class="w-full py-3.5 rounded-2xl font-extrabold text-sm shadow-lg transition ${ready ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+              ${ready ? `บันทึกโดน ${chosenIds.length} คน & คนถัดไป →` : `เลือกเพื่อนให้ครบ ${maxSelectable} คนก่อน`}
+            </button>
+          </div>
+        `;
+      }
+
+      // 7: Lung Duel
+      if (rank === '7') {
+        return `
+          <div class="space-y-2.5">
+            <button onclick="openLungDuelModal()"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-purple-600 to-pink-600 text-white font-extrabold text-sm shadow-lg neon-pink active:scale-[0.98] transition">
+              🫁 เปิดตัวจับเวลาดวลปอด!
+            </button>
+            <button onclick="resolveTurnAndNext([], 'ข้ามดวลปอด')"
+              class="w-full py-2 rounded-xl bg-slate-800/80 text-slate-400 text-xs font-bold">
+              ข้ามไปคนถัดไป
+            </button>
+          </div>
+        `;
+      }
+
+      // 8: Relax
+      if (rank === '8') {
+        return `
+          <button onclick="resolveTurnAndNext([], '')"
+            class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-extrabold text-sm shadow-lg active:scale-[0.98] transition">
+            😌 พักผ่อนเรียบร้อย • คนถัดไป →
+          </button>
+        `;
+      }
+
+      // 9: Mini-game
+      if (rank === '9') {
+        const mg = state.currentMinigame || MINIGAMES[0];
+        return `
+          <div class="space-y-2.5">
+            <div class="p-3.5 rounded-2xl bg-pink-500/15 border border-pink-500/45 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-pink-300">🎲 การ์ดมินิเกมที่สุ่มได้</span>
+                <button onclick="rerollMinigame()" class="px-2.5 py-1 rounded-lg bg-pink-600/40 hover:bg-pink-600 text-white text-xs font-bold">↻ สุ่มใหม่</button>
+              </div>
+              <div class="text-base font-black text-white">${escapeHtml(mg.title)}</div>
+              <div class="text-xs text-slate-200 leading-relaxed">${escapeHtml(mg.desc)}</div>
+            </div>
+            <div class="text-xs font-bold text-slate-300 text-center">จิ้มเลือกคนแพ้มินิเกม (เลือกได้หลายคน):</div>
+            <div class="flex flex-wrap justify-center gap-1.5">
+              ${state.players.map(p => {
+                const active = state.selectedTargets.includes(p.id);
+                return `
+                  <button onclick="toggleTargetSelection('${p.id}', ${state.players.length})"
+                    class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-pink-600 text-white border-pink-300' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                    ${active ? '✓ ' : ''}${escapeHtml(p.name)}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+            <button onclick="resolveTurnAndNext(${JSON.stringify(state.selectedTargets).replace(/"/g, "'")}, 'แพ้มินิเกม: ${escapeHtml(mg.title)}')"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-pink-600 to-orange-500 text-white font-extrabold text-sm shadow-lg active:scale-[0.98] transition">
+              ${state.selectedTargets.length ? `บันทึกคนแพ้ (${state.selectedTargets.length} คน) & คนถัดไป →` : 'ไม่มีคนแพ้ • ไปคนถัดไป →'}
+            </button>
+          </div>
+        `;
+      }
+
+      // J or Q: Status holder
+      if (rank === 'J' || rank === 'Q') {
+        const badgeText = rank === 'J' ? '🖐️ แจ๊คจับหน้า' : '👑 แหม่มเพื่อนไม่คบ';
+        return `
+          <div class="space-y-2.5">
+            <div class="p-3 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-center text-xs text-amber-200 font-bold">
+              อัปเดตสถานะ ${badgeText} เป็น "${escapeHtml(drawer.name)}" เรียบร้อยแล้ว!
+            </div>
+            <button onclick="resolveTurnAndNext([], '')"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-sm shadow-lg active:scale-[0.98] transition">
+              รับตำแหน่ง & ไปคนถัดไป →
+            </button>
+          </div>
+        `;
+      }
+
+      // K: King Rule
+      if (rank === 'K') {
+        return `
+          <div class="space-y-2.5">
+            <div class="p-3 rounded-2xl bg-amber-400/15 border border-amber-400/50 space-y-1">
+              <div class="text-xs font-bold text-amber-300">📜 กฎ K ที่ ${escapeHtml(drawer.name)} ต้องทำตอนนี้:</div>
+              <div class="text-sm font-black text-white">"${escapeHtml(state.currentKingRule)}"</div>
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-300 block mb-1">ตั้งกฎ K ใหม่สำหรับใบต่อไป:</label>
+              <input id="king-next-input" type="text" value="${escapeHtml(state.nextKingInput)}"
+                oninput="state.nextKingInput=this.value"
+                placeholder="พิมพ์กฎใหม่ หรือเลือกจากไอเดียด้านล่าง..."
+                class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400" />
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar mt-1.5 pb-1">
+                ${KING_SUGGESTIONS.map(s => `
+                  <button onclick="state.nextKingInput='${escapeHtml(s)}'; document.getElementById('king-next-input').value='${escapeHtml(s)}'; Sound.click();"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs whitespace-nowrap shrink-0 border border-slate-700 hover:border-amber-400">
+                    + ${escapeHtml(s)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            <button onclick="const v=(document.getElementById('king-next-input')?.value||'').trim(); resolveTurnAndNext([], '', ()=>{ if(v){ state.currentKingRule=v; state.history.unshift({time:new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}), text:'ตั้งกฎ K ใหม่: '+v}); } })"
+              class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-sm shadow-lg active:scale-[0.98] transition">
+              บันทึกกฎ K ใหม่ & คนถัดไป →
+            </button>
+          </div>
+        `;
+      }
+
+      return '';
+    }
+
+    function renderPlay(animateFlip = false) {
+      const drawer = state.players[state.currentPlayerIndex];
+      const jackName = state.jackHolderId ? getPlayer(state.jackHolderId)?.name : '-';
+      const queenName = state.queenHolderId ? getPlayer(state.queenHolderId)?.name : '-';
+      const buddyNames = state.buddyIds.length
+        ? state.buddyIds.map(id => getPlayer(id)?.name).filter(Boolean).join(' & ')
+        : '-';
+
+      const card = state.drawnCard;
+      const rule = card ? state.rules[card.rank] : null;
+
+      return `
+        <!-- Top Header -->
+        <header class="flex items-center justify-between gap-2 pb-2.5">
+          <div class="flex items-center gap-2">
+            <span class="text-lg font-black text-gradient-ohana">OHANA</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-slate-800/90 border border-slate-700 text-xs font-bold text-orange-300">
+              🃏 ${state.deck.length}/52
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="toggleDirection()" title="สลับทิศทาง" class="px-2.5 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-bold text-slate-200">
+              ${state.direction === 1 ? '↻ ตามเข็ม' : '↺ ทวนเข็ม'}
+            </button>
+            <button onclick="openInfoModal('rules')" class="px-2.5 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700 text-xs font-bold text-slate-200">
+              📖 กติกา
+            </button>
+            <button onclick="toggleSound()" class="w-8 h-8 rounded-xl bg-slate-800/90 border border-slate-700 text-xs flex items-center justify-center">
+              ${Sound.enabled ? '🔊' : '🔇'}
+            </button>
+            <button onclick="finishGame()" class="px-2.5 py-1.5 rounded-xl bg-red-500/20 border border-red-500/40 text-xs font-bold text-red-300">
+              จบเกม
+            </button>
+          </div>
+        </header>
+
+        <!-- Live Status Bar (J, Q, 7, K) -->
+        <div class="grid grid-cols-2 gap-1.5 mb-2.5">
+          <div class="px-2.5 py-1.5 rounded-xl bg-slate-900/85 border border-slate-800 flex items-center justify-between gap-1 text-xs">
+            <span class="text-amber-400 font-bold shrink-0">🖐️ J จับหน้า</span>
+            <span class="text-white font-extrabold truncate">${escapeHtml(jackName)}</span>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-xl bg-slate-900/85 border border-slate-800 flex items-center justify-between gap-1 text-xs">
+            <span class="text-pink-400 font-bold shrink-0">👑 Q แหม่ม</span>
+            <span class="text-white font-extrabold truncate">${escapeHtml(queenName)}</span>
+          </div>
+          <div class="px-2.5 py-1.5 rounded-xl bg-slate-900/85 border border-slate-800 flex items-center justify-between gap-1 text-xs">
+            <span class="text-purple-400 font-bold shrink-0">🧣 7 บัดดี้</span>
+            <span class="text-white font-extrabold truncate">${escapeHtml(buddyNames)}</span>
+          </div>
+          <button onclick="showToast('📜 กฎ K ปัจจุบัน: ' + state.currentKingRule, 'gold')"
+            class="px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-1 text-xs text-left">
+            <span class="text-amber-300 font-bold shrink-0">📜 กฎ K</span>
+            <span class="text-amber-100 font-bold truncate">${escapeHtml(state.currentKingRule)}</span>
+          </button>
+        </div>
+
+        <!-- Turn Strip (Players Queue) -->
+        <div class="flex gap-2 overflow-x-auto no-scrollbar pb-2 mb-2">
+          ${state.players.map((p, i) => {
+            const isCurrent = i === state.currentPlayerIndex;
+            const badges = [
+              state.jackHolderId === p.id ? '🖐️' : '',
+              state.queenHolderId === p.id ? '👑' : '',
+              state.buddyIds.includes(p.id) ? '🧣' : ''
+            ].join('');
+            return `
+              <div class="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-2xl border transition ${isCurrent ? 'bg-orange-500/20 border-orange-400 neon-orange scale-[1.02]' : 'bg-slate-900/75 border-slate-800 opacity-75'}">
+                <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-black text-slate-950" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
+                <div class="leading-tight">
+                  <div class="text-xs font-extrabold ${isCurrent ? 'text-white' : 'text-slate-300'}">${escapeHtml(p.name)} ${badges}</div>
+                  <div class="text-[11px] ${isCurrent ? 'text-orange-300' : 'text-slate-500'}">🔥 ${p.hits}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Current Turn Banner -->
+        <div class="text-center mb-3">
+          <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900/90 border border-slate-700">
+            <span class="w-2.5 h-2.5 rounded-full animate-pulse" style="background:${drawer.color}"></span>
+            <span class="text-sm font-bold text-slate-200">
+              ตาของ <strong class="text-orange-400 text-base">${escapeHtml(drawer.name)}</strong>
+              ${state.isFlipped ? 'เปิดได้...' : 'กดที่การ์ดเพื่อจั่ว!'}
+            </span>
+          </div>
+        </div>
+
+        <!-- 3D Flip Card -->
+        <div class="card-scene mb-4">
+          <div class="card-inner ${state.isFlipped && !animateFlip ? 'is-flipped' : (state.isFlipped ? '' : 'pulse-draw')}" onclick="${state.isFlipped ? '' : 'drawCard()'}">
+            <!-- Card Back -->
+            <div class="card-face card-back card-back-pattern flex flex-col items-center justify-center p-6 text-center select-none">
+              <div class="w-20 h-20 rounded-3xl bg-gradient-to-br from-orange-500 via-pink-600 to-amber-400 flex items-center justify-center text-4xl shadow-2xl mb-4">
+                🃏
+              </div>
+              <div class="text-3xl font-black text-gradient-ohana tracking-wider">OHANA</div>
+              <div class="text-xs font-bold tracking-[0.25em] text-slate-400 mt-1">PARTY CARD GAME</div>
+              <div class="mt-7 px-5 py-2.5 rounded-full bg-orange-500 text-white text-sm font-black shadow-lg">
+                👆 แตะเพื่อสุ่มจั่วไพ่
+              </div>
+              <div class="mt-3 text-xs text-slate-400">เหลือไพ่ในสำรับ ${state.deck.length} ใบ</div>
+            </div>
+
+            <!-- Card Front -->
+            <div class="card-face card-front flex flex-col justify-between p-5 select-none">
+              ${card && rule ? `
+                <div class="flex items-start justify-between">
+                  <div class="flex flex-col items-center leading-none">
+                    <span class="text-3xl font-black" style="color:${card.suit.color}">${card.rank}</span>
+                    <span class="text-xl mt-0.5" style="color:${card.suit.color}">${card.suit.symbol}</span>
+                  </div>
+                  <span class="px-3 py-1 rounded-full text-xs font-extrabold border" style="background:${rule.accent}22; color:${rule.accent}; border-color:${rule.accent}55">
+                    ${escapeHtml(drawer.name)} จั่วได้
+                  </span>
+                </div>
+
+                <div class="text-center my-auto px-1">
+                  <div class="text-6xl mb-3">${rule.emoji}</div>
+                  <div class="text-2xl font-black text-white leading-snug" style="color:${rule.accent}">
+                    ${escapeHtml(rule.title)}
+                  </div>
+                  <p class="text-sm text-slate-200 mt-2.5 leading-relaxed">
+                    ${escapeHtml(rule.desc)}
+                  </p>
+                  <div class="mt-4 inline-block px-3.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-700/80 text-xs text-amber-300 font-bold">
+                    🥃 ${escapeHtml(state.penaltyLabel)}
+                  </div>
+                </div>
+
+                <div class="flex items-end justify-between">
+                  <span class="text-xs text-slate-500 font-mono">#${state.discard.length} / 52</span>
+                  <div class="flex flex-col items-center leading-none rotate-180">
+                    <span class="text-2xl font-black" style="color:${card.suit.color}">${card.rank}</span>
+                    <span class="text-lg" style="color:${card.suit.color}">${card.suit.symbol}</span>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Panel below card -->
+        <div class="min-h-[84px]">
+          ${state.isFlipped && card
+            ? renderActionPanel(card, drawer)
+            : `
+              <button onclick="drawCard()"
+                class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 via-pink-600 to-amber-500 text-white text-base font-black shadow-xl neon-orange active:scale-[0.98] transition">
+                🃏 จั่วไพ่ให้ ${escapeHtml(drawer.name)} เลย!
+              </button>
+            `
+          }
+        </div>
+
+        <!-- Bottom Quick Utility Bar -->
+        <div class="mt-4 pt-3 border-t border-slate-800/90 flex gap-2">
+          <button onclick="openFoulModal()"
+            class="flex-1 py-3 rounded-2xl bg-pink-600/20 hover:bg-pink-600/30 border border-pink-500/50 text-pink-200 text-xs font-extrabold flex items-center justify-center gap-1.5 transition">
+            🚨 เผลอชี้นิ้ว / ผิดกติกา! (+1 โดน)
+          </button>
+          <button onclick="openInfoModal('scores')"
+            class="px-4 py-3 rounded-2xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold">
+            📊 คะแนน
+          </button>
+        </div>
+      `;
+    }
+
+    function renderSummary() {
+      const sorted = [...state.players].sort((a, b) => b.hits - a.hits);
+      const maxHits = Math.max(1, sorted[0]?.hits || 1);
+      const mvp = sorted[0];
+      const survivor = sorted[sorted.length - 1];
+      const mostFoul = [...state.players].sort((a, b) => b.foulHits - a.foulHits)[0];
+
+      return `
+        <header class="text-center pt-3 pb-5">
+          <div class="text-5xl mb-2">🏆</div>
+          <h1 class="text-3xl font-black text-gradient-ohana">สรุปผลความเดือด!</h1>
+          <p class="text-xs text-slate-400 mt-1">จั่วไพ่ไปทั้งหมด ${state.discard.length} / 52 ใบ</p>
+        </header>
+
+        <!-- Highlight Awards -->
+        <div class="grid grid-cols-2 gap-2.5 mb-4">
+          <div class="p-4 rounded-3xl bg-gradient-to-br from-orange-500/25 to-pink-600/20 border border-orange-400/50 text-center neon-orange">
+            <div class="text-xs font-bold text-orange-300">🔥 MVP สายโดน</div>
+            <div class="text-xl font-black text-white mt-1 truncate">${escapeHtml(mvp?.name || '-')}</div>
+            <div class="text-xs font-bold text-amber-300 mt-0.5">โดนไป ${mvp?.hits || 0} ครั้ง!</div>
+          </div>
+          <div class="p-4 rounded-3xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/15 border border-emerald-400/40 text-center">
+            <div class="text-xs font-bold text-emerald-300">🛡️ สายรอดตัวพ่อ</div>
+            <div class="text-xl font-black text-white mt-1 truncate">${escapeHtml(survivor?.name || '-')}</div>
+            <div class="text-xs font-bold text-cyan-300 mt-0.5">โดนแค่ ${survivor?.hits || 0} ครั้ง</div>
+          </div>
+        </div>
+
+        ${mostFoul && mostFoul.foulHits > 0 ? `
+          <div class="mb-4 px-4 py-3 rounded-2xl bg-pink-500/15 border border-pink-500/40 flex items-center justify-between text-xs">
+            <span class="font-bold text-pink-200">🚨 จอมเผลอชี้นิ้ว / ผิดกติกา</span>
+            <span class="font-black text-white">${escapeHtml(mostFoul.name)} (${mostFoul.foulHits} ครั้ง)</span>
+          </div>
+        ` : ''}
+
+        <!-- Full Leaderboard -->
+        <section class="bg-[#141422]/95 border border-slate-800 rounded-3xl p-4 space-y-3 shadow-xl">
+          <h2 class="text-sm font-extrabold text-white">📊 อันดับคนโดนทั้งหมด</h2>
+          <div class="space-y-2.5">
+            ${sorted.map((p, i) => {
+              const pct = Math.round((p.hits / maxHits) * 100);
+              return `
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between text-xs">
+                    <div class="flex items-center gap-2">
+                      <span class="font-black ${i === 0 ? 'text-amber-400' : 'text-slate-500'} w-5">#${i + 1}</span>
+                      <span class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black text-slate-950" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
+                      <span class="font-bold text-white">${escapeHtml(p.name)}</span>
+                    </div>
+                    <span class="font-extrabold text-orange-300">${p.hits} ครั้ง</span>
+                  </div>
+                  <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div class="h-full rounded-full transition-all duration-500" style="width:${pct}%; background:${p.color}"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <!-- Actions -->
+        <div class="mt-5 space-y-2.5">
+          <button onclick="startGame()"
+            class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 via-pink-600 to-amber-500 text-white text-base font-black shadow-xl neon-orange active:scale-[0.98] transition">
+            🔄 เล่นรอบใหม่ (ใช้ผู้เล่นเดิม)
+          </button>
+          <button onclick="state.screen='lobby'; Sound.click(); render();"
+            class="w-full py-3 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-bold transition">
+            👥 กลับหน้าตั้งวง (แก้ไขผู้เล่น/กติกา)
+          </button>
+        </div>
+      `;
+    }
+
+    function render(animateFlip = false) {
+      const app = document.getElementById('app');
+      if (state.screen === 'lobby') app.innerHTML = renderLobby();
+      else if (state.screen === 'play') app.innerHTML = renderPlay(animateFlip);
+      else app.innerHTML = renderSummary();
+    }
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
