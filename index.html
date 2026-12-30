@@ -572,6 +572,50 @@
         replaceWord: 'โอฮาน่า!',
         count: 1,
         turnIdx: 0
+      },
+
+      // 9. Crocodile Dentist runtime
+      croc: {
+        teethCount: 12,
+        badCount: 1,
+        badIndices: [],
+        pressed: [],
+        turnIdx: 0,
+        snapped: false,
+        victimId: null
+      },
+
+      // 10. Drinking Monopoly runtime
+      monopoly: {
+        positions: {}, // playerId -> 0..15
+        turnIdx: 0,
+        rolling: false,
+        dice: 1,
+        activeEvent: null, // { tile, playerId, chanceText, resolved }
+        selectedBuddyId: null
+      },
+
+      // 11. Spin the Bottle runtime
+      bottle: {
+        angle: 0,
+        spinning: false,
+        withChallenge: true,
+        selectedId: null,
+        challengeText: ''
+      },
+
+      // 12. Chayen (Heads Up / Charades) runtime
+      chayen: {
+        phase: 'setup', // 'setup' | 'play' | 'result'
+        category: 'food',
+        duration: 60,
+        timeLeft: 60,
+        turnIdx: 0,
+        pool: [],
+        currentWord: '',
+        correctWords: [],
+        passWords: [],
+        timerId: null
       }
     };
 
@@ -620,6 +664,14 @@
       if (likelyCountdownTimer) {
         clearInterval(likelyCountdownTimer);
         likelyCountdownTimer = null;
+      }
+      if (state.chayen.timerId) {
+        clearInterval(state.chayen.timerId);
+        state.chayen.timerId = null;
+      }
+      if (bottleSpinTimeout) {
+        clearTimeout(bottleSpinTimeout);
+        bottleSpinTimeout = null;
       }
     }
 
@@ -1347,7 +1399,11 @@
         { id: 'bomb', icon: '💣', name: 'Bomb Pass', sub: 'ส่งระเบิดเวลา • ติ๊กต็อกตู้ม!', grad: 'from-red-600/25 to-orange-600/15 border-red-500/50', action: 'launchBomb()' },
         { id: 'undercover', icon: '🕵️', name: 'Undercover', sub: 'จับสายลับ • แตะค้างดูคำลับ', grad: 'from-emerald-500/25 to-teal-500/15 border-emerald-500/45', action: 'launchUndercover()' },
         { id: 'forbidden', icon: '🚫', name: 'คำต้องห้าม', sub: 'ดูคำเพื่อน ซ่อนคำตัวเอง', grad: 'from-amber-500/25 to-yellow-500/15 border-amber-500/45', action: 'launchForbidden()' },
-        { id: 'numbomb', icon: '⚡', name: 'เลขระเบิด 3/7', sub: 'นับเลขไว พลาดโดนทันที', grad: 'from-fuchsia-500/25 to-pink-500/15 border-fuchsia-500/45', action: 'launchNumBomb()' }
+        { id: 'numbomb', icon: '⚡', name: 'เลขระเบิด 3/7', sub: 'นับเลขไว พลาดโดนทันที', grad: 'from-fuchsia-500/25 to-pink-500/15 border-fuchsia-500/45', action: 'launchNumBomb()' },
+        { id: 'croc', icon: '🐊', name: 'กดฟันจระเข้', sub: 'วัดดวงกดฟัน ใครโดนงับดื่ม!', grad: 'from-lime-500/25 to-emerald-600/15 border-lime-400/50', action: 'launchCroc()' },
+        { id: 'monopoly', icon: '🎲', name: 'เศรษฐีวงเหล้า', sub: 'ทอยเต๋าเดินกระดาน 16 ช่อง!', grad: 'from-yellow-500/25 to-orange-500/15 border-yellow-400/50', action: 'launchMonopoly()' },
+        { id: 'bottle', icon: '🍾', name: 'หมุนขวดวงเหล้า', sub: 'หมุนชี้คนโดน + สุ่มคำสั่ง!', grad: 'from-sky-500/25 to-indigo-500/15 border-sky-400/50', action: 'launchBottle()' },
+        { id: 'chayen', icon: '🧋', name: 'เกมชาเย็น', sub: 'ใบ้คำบนหัว 60 วิ • 6 หมวด!', grad: 'from-orange-600/25 to-amber-500/20 border-orange-400/55', action: 'launchChayen()' }
       ];
 
       return `
@@ -1457,7 +1513,7 @@
 
         <!-- 8 Games Grid -->
         <div class="mb-2 flex items-center justify-between">
-          <h2 class="text-sm font-extrabold text-white">🎮 เกมปาร์ตี้วงเหล้า (8 เกม)</h2>
+          <h2 class="text-sm font-extrabold text-white">🎮 เกมปาร์ตี้วงเหล้า (12 เกม)</h2>
           <span class="text-xs text-slate-400">สะสมยอดโดนข้ามเกมอัตโนมัติ</span>
         </div>
 
@@ -2128,6 +2184,699 @@
       `;
     }
 
+    // =========================================================
+    // 10. NEW GAMES: CROC, MONOPOLY, SPIN BOTTLE, CHAYEN
+    // =========================================================
+
+    // --- GAME 9: CROCODILE DENTIST (กดฟันจระเข้) ---
+    function launchCroc() {
+      if (!ensureMinPlayers(2)) return;
+      resetCrocRound(false);
+      goScreen('croc');
+    }
+
+    function resetCrocRound(shouldRender = true) {
+      const teethCount = 12;
+      const badCount = Math.min(state.croc.badCount || 1, 3);
+      const idxs = Array.from({ length: teethCount }, (_, i) => i).sort(() => Math.random() - 0.5);
+      state.croc = {
+        teethCount,
+        badCount,
+        badIndices: idxs.slice(0, badCount),
+        pressed: [],
+        turnIdx: (state.croc.turnIdx || 0) % state.players.length,
+        snapped: false,
+        victimId: null
+      };
+      if (shouldRender) { Sound.open(); render(); }
+    }
+
+    function pressCrocTooth(toothIdx) {
+      const c = state.croc;
+      if (c.snapped || c.pressed.includes(toothIdx)) return;
+      const p = state.players[c.turnIdx % state.players.length];
+      c.pressed.push(toothIdx);
+
+      if (c.badIndices.includes(toothIdx)) {
+        c.snapped = true;
+        c.victimId = p.id;
+        recordNightHit([p.id], 'กดฟันจระเข้', 'โดนจระเข้งับ!');
+        Sound.boom();
+        vibrate([220, 60, 260]);
+        const fx = document.getElementById('fx-root');
+        fx.innerHTML = '<div class="boom-overlay"></div>';
+        setTimeout(() => { fx.innerHTML = ''; }, 750);
+        showToast(`🐊 งับ!! ${p.name} โดนเต็มๆ (+1)`, 'red');
+      } else {
+        Sound.click();
+        c.turnIdx = (c.turnIdx + 1) % state.players.length;
+      }
+      render();
+    }
+
+    function renderCroc() {
+      const c = state.croc;
+      const curr = state.players[c.turnIdx % state.players.length];
+      const victim = c.victimId ? getPlayer(c.victimId) : null;
+      const topTeeth = [0, 1, 2, 3, 4, 5];
+      const botTeeth = [6, 7, 8, 9, 10, 11];
+
+      return `
+        ${renderTopNav('🐊 กดฟันจระเข้', `
+          <button onclick="state.croc.badCount = state.croc.badCount === 1 ? 2 : 1; resetCrocRound(true); showToast('ตั้งฟันผุ '+state.croc.badCount+' ซี่!','gold');"
+            class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-lime-300">
+            ฟันผุ ${c.badCount} ซี่
+          </button>
+        `)}
+
+        <div class="text-center mb-3">
+          ${c.snapped && victim ? `
+            <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-red-600/30 border border-red-400 text-sm font-black text-red-200 animate-bounce">
+              🐊 งับเข้าให้!! ${escapeHtml(victim.name)} โดน (+1)
+            </div>
+          ` : `
+            <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-sm font-bold text-slate-200">
+              <span class="w-2.5 h-2.5 rounded-full animate-pulse" style="background:${curr.color}"></span>
+              ตาของ <strong class="text-lime-400 text-base">${escapeHtml(curr.name)}</strong> เลือกกดฟัน 1 ซี่!
+            </span>
+          `}
+        </div>
+
+        <!-- Crocodile Head Arena -->
+        <div class="p-4 rounded-[32px] bg-gradient-to-b from-emerald-900/90 via-green-950 to-emerald-950 border-4 ${c.snapped ? 'border-red-500 neon-red' : 'border-lime-500/60'} shadow-2xl space-y-3 mb-4">
+          <!-- Croc Eyes -->
+          <div class="flex justify-center gap-10 pt-1">
+            <div class="w-11 h-11 rounded-full bg-lime-400 border-4 border-emerald-950 flex items-center justify-center shadow-inner">
+              <div class="w-4 h-7 rounded-full bg-slate-950"></div>
+            </div>
+            <div class="w-11 h-11 rounded-full bg-lime-400 border-4 border-emerald-950 flex items-center justify-center shadow-inner">
+              <div class="w-4 h-7 rounded-full bg-slate-950"></div>
+            </div>
+          </div>
+
+          <!-- Croc Mouth Cavity -->
+          <div class="rounded-3xl bg-gradient-to-b from-rose-950 via-red-950 to-rose-900 border-4 border-emerald-800 p-3.5 transition-all duration-200 ${c.snapped ? 'py-2' : 'py-5'}">
+            <!-- Top Row Teeth -->
+            <div class="grid grid-cols-6 gap-2 ${c.snapped ? 'mb-1' : 'mb-7'} transition-all duration-200">
+              ${topTeeth.map(i => {
+                const isPressed = c.pressed.includes(i);
+                const isBad = c.snapped && c.badIndices.includes(i);
+                return `
+                  <button ${isPressed || c.snapped ? 'disabled' : ''} onclick="pressCrocTooth(${i})"
+                    class="h-14 rounded-b-2xl rounded-t-md border-2 font-black text-xs transition-all duration-150 ${isBad ? 'bg-red-500 border-red-200 text-white scale-110' : isPressed ? 'bg-slate-300/20 border-slate-500/30 h-5 opacity-40' : 'bg-gradient-to-b from-white to-amber-50 border-amber-200 text-slate-400 shadow-lg active:scale-90'}">
+                    ${isBad ? '💥' : isPressed ? '' : '🦷'}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            ${c.snapped ? `<div class="text-center text-2xl font-black text-amber-300 py-1">SNAP!! งับเต็มคำ! 🩸</div>` : `<div class="h-4 rounded-full bg-pink-700/40 mx-6"></div>`}
+
+            <!-- Bottom Row Teeth -->
+            <div class="grid grid-cols-6 gap-2 ${c.snapped ? 'mt-1' : 'mt-7'} transition-all duration-200 items-end">
+              ${botTeeth.map(i => {
+                const isPressed = c.pressed.includes(i);
+                const isBad = c.snapped && c.badIndices.includes(i);
+                return `
+                  <button ${isPressed || c.snapped ? 'disabled' : ''} onclick="pressCrocTooth(${i})"
+                    class="h-14 rounded-t-2xl rounded-b-md border-2 font-black text-xs transition-all duration-150 ${isBad ? 'bg-red-500 border-red-200 text-white scale-110' : isPressed ? 'bg-slate-300/20 border-slate-500/30 h-5 opacity-40' : 'bg-gradient-to-t from-white to-amber-50 border-amber-200 text-slate-400 shadow-lg active:scale-90'}">
+                    ${isBad ? '💥' : isPressed ? '' : '🦷'}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="text-center text-xs text-lime-200/80 font-bold">
+            กดไปแล้ว ${c.pressed.length} / ${c.teethCount} ซี่ • เหลือฟันดีอีก ${Math.max(0, c.teethCount - c.badCount - c.pressed.filter(i => !c.badIndices.includes(i)).length)} ซี่
+          </div>
+        </div>
+
+        ${c.snapped ? `
+          <button onclick="resetCrocRound(true)" class="w-full py-4 rounded-2xl bg-gradient-to-r from-lime-500 to-emerald-600 text-slate-950 font-black text-base shadow-xl">
+            🔄 ง้างปากจระเข้ เล่นรอบใหม่!
+          </button>
+        ` : `
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            ${state.players.map((p, i) => `
+              <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs ${i === c.turnIdx % state.players.length ? 'bg-lime-500/20 border-lime-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-400'}">
+                <span class="w-3 h-3 rounded-full" style="background:${p.color}"></span>
+                <span class="font-bold">${escapeHtml(p.name)}</span>
+                <span class="text-orange-400 font-black">🔥${p.hits}</span>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      `;
+    }
+
+    // --- GAME 10: DRINKING MONOPOLY (เกมเศรษฐีวงเหล้า 16 ช่อง) ---
+    const MONOPOLY_TILES = [
+      { idx: 0, icon: '🏁', label: 'จุดเริ่ม', type: 'safe', desc: 'รอดตัวสบายใจ! พักหายใจได้' },
+      { idx: 1, icon: '🥃', label: 'โดน 1 ช็อต', type: 'self', desc: 'ลงช่องนี้รับจบไปเลย 1 ช็อต!' },
+      { idx: 2, icon: '👈', label: 'ซ้ายโดน', type: 'left', desc: 'เพื่อนฝั่งซ้ายมือของคุณรับจบแทน!' },
+      { idx: 3, icon: '🎁', label: 'เสี่ยงดวง', type: 'chance', desc: 'เปิดการ์ดเสี่ยงดวง!' },
+      { idx: 4, icon: '🚧', label: 'ติดคุก', type: 'self', desc: 'เข้าซังเต! ยอมดื่ม 1 ช็อตเพื่อประกันตัว!' },
+      { idx: 5, icon: '🤝', label: 'ลากเพื่อน', type: 'buddy', desc: 'เลือกเพื่อนในวงมาโดนด้วยกัน 1 คน!' },
+      { idx: 6, icon: '⚡', label: 'เดิน +2', type: 'move2', desc: 'ซิ่งต่อ! เดินหน้าไปอีก 2 ช่อง' },
+      { idx: 7, icon: '👉', label: 'ขวาโดน', type: 'right', desc: 'เพื่อนฝั่งขวามือของคุณรับจบแทน!' },
+      { idx: 8, icon: '🎉', label: 'ชนทั้งวง!', type: 'all', desc: 'เฮฮา! ทุกคนในวงชนแก้วโดนพร้อมกัน!' },
+      { idx: 9, icon: '😌', label: 'ฟรี! รอด', type: 'safe', desc: 'ดวงดีจัด! ช่องนี้ไม่มีใครโดน' },
+      { idx: 10, icon: '👑', label: 'ราชาสั่ง!', type: 'order', desc: 'คุณคือราชา! สั่งใครในวงดื่มก็ได้ 1 คน' },
+      { idx: 11, icon: '🎁', label: 'เสี่ยงดวง', type: 'chance', desc: 'เปิดการ์ดเสี่ยงดวง!' },
+      { idx: 12, icon: '🔥', label: 'โดนเบิ้ล!', type: 'double', desc: 'แจ็กพอตแตก! โดนเบิ้ลจัดเต็ม (+2)!' },
+      { idx: 13, icon: '⏪', label: 'ถอย -2', type: 'back2', desc: 'รถถอยหลัง! ถอยกลับไป 2 ช่อง' },
+      { idx: 14, icon: '🥃', label: 'โดน 1 ช็อต', type: 'self', desc: 'แวะเติมพลัง 1 ช็อตแบบเบาๆ!' },
+      { idx: 15, icon: '🤝', label: 'ลากเพื่อน', type: 'buddy', desc: 'ชวนเพื่อนรักมาโดนเป็นเพื่อน 1 คน!' }
+    ];
+
+    const MONOPOLY_CHANCES = [
+      { text: '🍀 ดวงโคตรดี! รอดตัวไม่โดนแถมได้สั่งคนฝั่งขวาโดนแทน!', effect: 'right' },
+      { text: '💸 ภาษีวงเหล้า! โดนคนเดียว 1 ช็อตแบบงงๆ', effect: 'self' },
+      { text: '🍻 ปาร์ตี้ไทม์! ทุกคนในวงชนแก้วโดนพร้อมกัน!', effect: 'all' },
+      { text: '🛡️ ได้รับโล่ทอง! รอดตัวฟรีตานี้!', effect: 'safe' },
+      { text: '👈 เวรกรรมติดจรวด! คนฝั่งซ้ายโดนแทนคุณ!', effect: 'left' },
+      { text: '👑 สิทธิ์พิเศษ! สั่งใครก็ได้ในวงโดน 1 ช็อต!', effect: 'order' }
+    ];
+
+    // Grid coordinates (5x5 perimeter for 16 tiles)
+    const MONOPOLY_GRID = [
+      [0, 1, 2, 3, 4],
+      [15, -1, -1, -1, 5],
+      [14, -1, -1, -1, 6],
+      [13, -1, -1, -1, 7],
+      [12, 11, 10, 9, 8]
+    ];
+
+    function launchMonopoly() {
+      if (!ensureMinPlayers(2)) return;
+      const positions = {};
+      state.players.forEach(p => { positions[p.id] = 0; });
+      state.monopoly = { positions, turnIdx: 0, rolling: false, dice: 1, activeEvent: null, selectedBuddyId: null };
+      goScreen('monopoly');
+    }
+
+    function rollMonopolyDice() {
+      const m = state.monopoly;
+      if (m.rolling || m.activeEvent) return;
+      m.rolling = true;
+      Sound.flip();
+      render();
+
+      let ticks = 0;
+      const rollAnim = setInterval(() => {
+        m.dice = 1 + Math.floor(Math.random() * 6);
+        Sound.tick(520 + ticks * 40);
+        render();
+        ticks++;
+        if (ticks >= 7) {
+          clearInterval(rollAnim);
+          const p = state.players[m.turnIdx % state.players.length];
+          let pos = ((m.positions[p.id] || 0) + m.dice) % 16;
+          m.positions[p.id] = pos;
+          let tile = MONOPOLY_TILES[pos];
+
+          // Handle move2 / back2 immediately
+          if (tile.type === 'move2') {
+            pos = (pos + 2) % 16;
+            m.positions[p.id] = pos;
+            tile = MONOPOLY_TILES[pos];
+            showToast(`⚡ ${p.name} เดินหน้า +2 ช่อง!`, 'gold');
+          } else if (tile.type === 'back2') {
+            pos = (pos - 2 + 16) % 16;
+            m.positions[p.id] = pos;
+            tile = MONOPOLY_TILES[pos];
+            showToast(`⏪ ${p.name} ถอยหลัง -2 ช่อง!`, 'orange');
+          }
+
+          let chance = null;
+          if (tile.type === 'chance') {
+            chance = MONOPOLY_CHANCES[Math.floor(Math.random() * MONOPOLY_CHANCES.length)];
+          }
+
+          m.rolling = false;
+          m.selectedBuddyId = null;
+          m.activeEvent = { tile, playerId: p.id, chance };
+          if (tile.type === 'all' || chance?.effect === 'all') { Sound.party(); Confetti.burst(55); }
+          else Sound.open();
+          render();
+        }
+      }, 85);
+    }
+
+    function resolveMonopolyEvent(hitIds = [], reason = '', hitsPerPerson = 1) {
+      for (let k = 0; k < hitsPerPerson; k++) {
+        if (hitIds.length) recordNightHit(hitIds, 'เศรษฐีวงเหล้า', reason);
+      }
+      if (hitIds.length) Sound.hit(); else Sound.click();
+      state.monopoly.activeEvent = null;
+      state.monopoly.selectedBuddyId = null;
+      state.monopoly.turnIdx = (state.monopoly.turnIdx + 1) % state.players.length;
+      render();
+    }
+
+    function renderMonopoly() {
+      const m = state.monopoly;
+      const curr = state.players[m.turnIdx % state.players.length];
+      const diceFaces = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+
+      const renderTile = (tileIdx) => {
+        const t = MONOPOLY_TILES[tileIdx];
+        const here = state.players.filter(p => (m.positions[p.id] || 0) === tileIdx);
+        const isCurrentTile = m.activeEvent && (m.positions[m.activeEvent.playerId] === tileIdx);
+        return `
+          <div class="p-1 rounded-xl border text-center flex flex-col justify-between min-h-[62px] ${isCurrentTile ? 'bg-amber-400/25 border-amber-400 neon-orange' : 'bg-slate-900/90 border-slate-800'}">
+            <div class="text-base leading-none">${t.icon}</div>
+            <div class="text-[9px] font-extrabold text-slate-200 leading-tight">${t.label}</div>
+            <div class="flex flex-wrap justify-center gap-0.5 min-h-[12px]">
+              ${here.map(p => `<span title="${escapeHtml(p.name)}" class="w-3 h-3 rounded-full border border-white/80 inline-block" style="background:${p.color}"></span>`).join('')}
+            </div>
+          </div>
+        `;
+      };
+
+      let eventHtml = '';
+      if (m.activeEvent) {
+        const ev = m.activeEvent;
+        const p = getPlayer(ev.playerId);
+        const eff = ev.chance ? ev.chance.effect : ev.tile.type;
+        const desc = ev.chance ? ev.chance.text : ev.tile.desc;
+        const leftP = getLeftNeighbor(m.turnIdx % state.players.length);
+        const rightP = getRightNeighbor(m.turnIdx % state.players.length);
+        const others = state.players.filter(x => x.id !== p.id);
+
+        let actionBtn = '';
+        if (eff === 'safe') {
+          actionBtn = `<button onclick="resolveMonopolyEvent([], '')" class="w-full py-3 rounded-2xl bg-emerald-500 text-slate-950 font-black text-sm">😌 รอดตัว! ไปคนถัดไป →</button>`;
+        } else if (eff === 'self' || eff === 'double') {
+          const mult = eff === 'double' ? 2 : 1;
+          actionBtn = `<button onclick="resolveMonopolyEvent(['${p.id}'], '${escapeHtml(ev.tile.label)}', ${mult})" class="w-full py-3 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-sm">บันทึก ${escapeHtml(p.name)} โดน (+${mult}) & คนถัดไป →</button>`;
+        } else if (eff === 'left' || eff === 'right') {
+          const vic = eff === 'left' ? leftP : rightP;
+          actionBtn = `<button onclick="resolveMonopolyEvent(['${vic.id}'], '${eff === 'left' ? 'ซ้ายโดน' : 'ขวาโดน'}')" class="w-full py-3 rounded-2xl bg-cyan-500 text-slate-950 font-black text-sm">บันทึก ${escapeHtml(vic.name)} โดน (+1) & คนถัดไป →</button>`;
+        } else if (eff === 'all') {
+          const allIds = state.players.map(x => `'${x.id}'`).join(',');
+          actionBtn = `<button onclick="resolveMonopolyEvent([${allIds}], 'ชนทั้งวง!')" class="w-full py-3 rounded-2xl bg-amber-400 text-slate-950 font-black text-sm">🎉 บันทึกโดนทั้งวง (+1) & คนถัดไป →</button>`;
+        } else if (eff === 'buddy' || eff === 'order') {
+          const chosen = m.selectedBuddyId;
+          const hitArr = eff === 'buddy' && chosen ? [p.id, chosen] : chosen ? [chosen] : [];
+          actionBtn = `
+            <div class="flex flex-wrap justify-center gap-1.5 mb-2">
+              ${others.map(o => `
+                <button onclick="state.monopoly.selectedBuddyId='${o.id}'; Sound.click(); render();"
+                  class="px-3 py-1.5 rounded-xl text-xs font-bold border ${chosen === o.id ? 'bg-orange-500 text-white border-orange-300' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                  ${escapeHtml(o.name)}
+                </button>
+              `).join('')}
+            </div>
+            <button ${chosen ? '' : 'disabled'} onclick="resolveMonopolyEvent(${JSON.stringify(hitArr).replace(/"/g,"'")}, '${escapeHtml(ev.tile.label)}')"
+              class="w-full py-3 rounded-2xl font-black text-sm ${chosen ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white' : 'bg-slate-800 text-slate-500'}">
+              ${chosen ? 'บันทึกโดน & คนถัดไป →' : 'เลือกชื่อเพื่อนก่อน'}
+            </button>
+          `;
+        }
+
+        eventHtml = `
+          <div class="p-4 rounded-3xl bg-[#19142c] border-2 border-amber-400/60 text-center space-y-2.5 mt-3 shadow-2xl">
+            <div class="text-xs font-bold text-amber-300">${escapeHtml(p.name)} ทอยได้ ${m.dice} → ตกช่อง</div>
+            <div class="text-xl font-black text-white">${ev.tile.icon} ${escapeHtml(ev.tile.label)}</div>
+            <div class="text-xs text-slate-200">${escapeHtml(desc)}</div>
+            <div class="pt-1">${actionBtn}</div>
+          </div>
+        `;
+      }
+
+      return `
+        ${renderTopNav('🎲 เศรษฐีวงเหล้า')}
+
+        <!-- 5x5 Perimeter Board -->
+        <div class="grid grid-cols-5 gap-1.5 p-2 rounded-3xl bg-[#121220] border border-slate-800 shadow-2xl">
+          ${MONOPOLY_GRID.map((row, rIdx) => row.map((cell, cIdx) => {
+            if (cell >= 0) return renderTile(cell);
+            if (rIdx === 1 && cIdx === 1) {
+              return `
+                <div class="col-span-3 row-span-3 rounded-2xl bg-gradient-to-br from-[#1b1430] to-[#0f0f1a] border border-slate-800 flex flex-col items-center justify-center p-2 text-center gap-1.5">
+                  <div class="text-[11px] font-bold text-slate-400">ตาของ</div>
+                  <div class="text-base font-black text-amber-300 truncate max-w-full px-1">${escapeHtml(curr.name)}</div>
+                  <div class="text-5xl leading-none my-0.5 ${m.rolling ? 'animate-spin' : ''}">${diceFaces[(m.dice - 1) % 6]}</div>
+                  <button ${m.rolling || m.activeEvent ? 'disabled' : ''} onclick="rollMonopolyDice()"
+                    class="w-full py-2.5 px-3 rounded-xl font-black text-xs shadow-lg transition ${m.rolling || m.activeEvent ? 'bg-slate-800 text-slate-500' : 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 active:scale-95'}">
+                    ${m.rolling ? 'กำลังทอย...' : '🎲 ทอยลูกเต๋า!'}
+                  </button>
+                </div>
+              `;
+            }
+            return '';
+          }).join('')).join('')}
+        </div>
+
+        ${eventHtml}
+
+        <!-- Players Legend -->
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pt-3">
+          ${state.players.map((p, i) => `
+            <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs ${i === m.turnIdx % state.players.length ? 'bg-amber-400/20 border-amber-400 text-white' : 'bg-slate-900 border-slate-800 text-slate-400'}">
+              <span class="w-3 h-3 rounded-full" style="background:${p.color}"></span>
+              <span class="font-bold">${escapeHtml(p.name)}</span>
+              <span class="text-orange-400 font-black">🔥${p.hits}</span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // --- GAME 11: SPIN THE BOTTLE (หมุนขวดวงเหล้า) ---
+    const BOTTLE_CHALLENGES = [
+      '🥃 ยกดื่ม 1 ช็อตแบบสวยๆ!',
+      '🤝 ชนแก้วกับคนที่นั่งตรงข้ามแล้วดื่มพร้อมกัน!',
+      '👑 คุณได้สิทธิ์สั่งใครในวงดื่มก็ได้ 1 คน!',
+      '🗣️ ตอบคำถามความจริง 1 ข้อจากคนฝั่งซ้าย (ไม่ตอบดื่ม!)',
+      '🔥 โดนเบิ้ล! หรือร้องเพลง 1 ท่อนให้ทั้งวงฟัง!',
+      '👈 คนฝั่งซ้ายและคนฝั่งขวาของคุณ โดนแทนคุณ!',
+      '🎉 ห้าเฮฮา! ชวนทุกคนในวงชนแก้วพร้อมกัน!',
+      '😌 รอดตัวฟรี! แต่ต้องชงแก้วให้เพื่อนข้างๆ 1 แก้ว',
+      '👀 จ้องตาเพื่อน 1 คนในวง 10 วิ ใครหลุดขำก่อนดื่ม!',
+      '📱 เปิดรูปสุดท้ายในแกลเลอรีให้เพื่อนดู หรือยอมดื่ม 1 ช็อต!'
+    ];
+
+    let bottleSpinTimeout = null;
+    function launchBottle() {
+      if (!ensureMinPlayers(2)) return;
+      state.bottle = { angle: 0, spinning: false, withChallenge: true, selectedId: null, challengeText: '' };
+      goScreen('bottle');
+    }
+
+    function spinBottle() {
+      const b = state.bottle;
+      if (b.spinning) return;
+      b.spinning = true;
+      b.selectedId = null;
+      b.challengeText = '';
+
+      const n = state.players.length;
+      const targetIdx = Math.floor(Math.random() * n);
+      const sliceDeg = 360 / n;
+      const targetDeg = targetIdx * sliceDeg;
+      const extraSpins = (5 + Math.floor(Math.random() * 3)) * 360;
+      const currentMod = ((b.angle % 360) + 360) % 360;
+      const delta = extraSpins + ((targetDeg - currentMod + 360) % 360);
+      const prevAngle = b.angle;
+      b.angle += delta;
+
+      Sound.flip();
+      render();
+
+      const el = document.getElementById('spin-bottle-el');
+      if (el) {
+        el.style.transition = 'none';
+        el.style.transform = `rotate(${prevAngle}deg)`;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            el.style.transition = 'transform 3.3s cubic-bezier(0.14, 0.85, 0.16, 1)';
+            el.style.transform = `rotate(${b.angle}deg)`;
+          });
+        });
+      }
+
+      // Clicking ticks during spin
+      [200, 450, 750, 1100, 1550, 2100, 2750].forEach((ms, i) => {
+        setTimeout(() => { if (state.screen === 'bottle' && state.bottle.spinning) Sound.tick(820 - i * 55); }, ms);
+      });
+
+      bottleSpinTimeout = setTimeout(() => {
+        b.spinning = false;
+        b.selectedId = state.players[targetIdx].id;
+        b.challengeText = b.withChallenge
+          ? BOTTLE_CHALLENGES[Math.floor(Math.random() * BOTTLE_CHALLENGES.length)]
+          : `🥃 ${state.penaltyLabel}`;
+        Sound.party();
+        vibrate([80, 40, 100]);
+        render();
+      }, 3400);
+    }
+
+    function renderBottle() {
+      const b = state.bottle;
+      const n = state.players.length;
+      const selected = b.selectedId ? getPlayer(b.selectedId) : null;
+
+      return `
+        ${renderTopNav('🍾 หมุนขวดวงเหล้า', `
+          <button onclick="state.bottle.withChallenge=!state.bottle.withChallenge; Sound.click(); render();"
+            class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-sky-300">
+            ${b.withChallenge ? '🎲 มีคำสั่ง' : '🥃 ชี้คนโดนล้วน'}
+          </button>
+        `)}
+
+        <!-- Circular Table with Players & Bottle -->
+        <div class="relative w-full max-w-[330px] aspect-square mx-auto my-2 rounded-full bg-gradient-to-br from-[#19162e] to-[#0d0d18] border-4 border-sky-500/35 shadow-2xl flex items-center justify-center">
+          <!-- Players around the circle -->
+          ${state.players.map((p, i) => {
+            const rad = ((i * (360 / n)) - 90) * (Math.PI / 180);
+            const r = 41; // % from center
+            const x = 50 + r * Math.cos(rad);
+            const y = 50 + r * Math.sin(rad);
+            const isSel = b.selectedId === p.id;
+            return `
+              <div style="left:${x}%; top:${y}%; transform:translate(-50%,-50%);"
+                class="absolute px-2.5 py-1 rounded-full border text-xs font-extrabold transition-all duration-300 max-w-[92px] truncate ${isSel ? 'bg-amber-400 text-slate-950 border-white scale-125 z-20 shadow-xl' : 'bg-slate-900/95 text-white border-slate-700'}">
+                <span class="w-2.5 h-2.5 rounded-full inline-block mr-1" style="background:${p.color}"></span>${escapeHtml(p.name)}
+              </div>
+            `;
+          }).join('')}
+
+          <!-- Spinning Bottle SVG (pointing UP at 0deg) -->
+          <div id="spin-bottle-el" onclick="spinBottle()"
+            style="transform: rotate(${b.angle}deg);"
+            class="cursor-pointer select-none z-10 flex items-center justify-center w-24 h-44">
+            <svg viewBox="0 0 80 180" class="w-16 h-36 drop-shadow-[0_0_16px_rgba(56,189,248,0.5)]">
+              <!-- Cap & Neck (Pointer!) -->
+              <rect x="31" y="4" width="18" height="10" rx="3" fill="#ffd000" />
+              <path d="M32 14 L48 14 L50 52 L64 78 L64 162 Q64 174 52 174 L28 174 Q16 174 16 162 L16 78 L30 52 Z" fill="url(#btlGrad)" stroke="#38bdf8" stroke-width="2.5" />
+              <!-- Label -->
+              <rect x="21" y="96" width="38" height="44" rx="6" fill="#0f172a" stroke="#ffd000" stroke-width="2" />
+              <text x="40" y="123" text-anchor="middle" fill="#ffd000" font-size="14" font-weight="900">PARTY</text>
+              <defs>
+                <linearGradient id="btlGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#10b981" />
+                  <stop offset="100%" stop-color="#065f46" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </div>
+        </div>
+
+        ${selected ? `
+          <div class="p-4 rounded-3xl bg-[#16142a] border-2 border-amber-400/60 text-center space-y-3 mt-2 shadow-xl">
+            <div class="text-xs font-bold text-sky-300">🍾 ปากขวดชี้ไปที่...</div>
+            <div class="text-2xl font-black text-amber-300">${escapeHtml(selected.name)}!</div>
+            <div class="text-sm font-bold text-white">${escapeHtml(b.challengeText)}</div>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button onclick="recordNightHit(['${selected.id}'], 'หมุนขวด', 'ปากขวดชี้โดน'); Sound.hit(); showToast('🍾 ${escapeHtml(selected.name)} โดน (+1)','pink'); spinBottle();"
+                class="py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-xs">
+                🔥 บันทึกโดน (+1) & หมุนต่อ
+              </button>
+              <button onclick="spinBottle()" class="py-3.5 rounded-2xl bg-slate-800 text-slate-200 font-bold text-xs">
+                🔄 หมุนใหม่เลย
+              </button>
+            </div>
+          </div>
+        ` : `
+          <button ${b.spinning ? 'disabled' : ''} onclick="spinBottle()"
+            class="w-full mt-3 py-4 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-black text-base shadow-xl active:scale-95">
+            ${b.spinning ? '🍾 กำลังหมุนติ้ววว...' : '🍾 แตะเพื่อหมุนขวดเลย!'}
+          </button>
+        `}
+      `;
+    }
+
+    // --- GAME 12: CHAYEN (เกมชาเย็น ใบ้คำบนหัว 60 วิ) ---
+    const CHAYEN_DECKS = {
+      food: {
+        label: '🍜 อาหารไทย',
+        words: ['ส้มตำปูปลาร้า', 'หมูกระทะ', 'ชานมไข่มุก', 'ผัดกะเพราไข่ดาว', 'ข้าวเหนียวมะม่วง', 'ต้มยำกุ้ง', 'ก๋วยเตี๋ยวเรือ', 'ข้าวมันไก่', 'ชาบู', 'หมูปิ้ง', 'ยำวุ้นเส้น', 'ไข่เจียว', 'ผัดไทย', 'ราดหน้า', 'สุกี้แห้ง', 'ขนมครก', 'โรตีสายไหม', 'ทุเรียน', 'ลอดช่อง', 'น้ำพริกกะปิ']
+      },
+      office: {
+        label: '🏗️ ก่อสร้าง & ออฟฟิศ',
+        words: ['ตอกเสาเข็ม', 'เครื่องปั่นไฟ', 'ตลับเมตร', 'คอนกรีต', 'สว่าน', 'นั่งร้าน', 'หมวกนิรภัย', 'ปั่นงาน', 'ลางาน', 'เงินเดือนออก', 'โบนัส', 'ประชุมด่วน', 'โอที (OT)', 'ตอกบัตร', 'อู้งาน', 'ไฟลนก้น', 'ส่งเมล', 'เจ้านาย', 'วันจันทร์', 'วันศุกร์']
+      },
+      animal: {
+        label: '🐾 สัตว์โลก',
+        words: ['จระเข้', 'หมูเด้ง', 'ช้าง', 'ยีราฟ', 'เพนกวิน', 'ปลาหมึก', 'จิงโจ้', 'แมวส้ม', 'หมาปอม', 'ฉลาม', 'ผีเสื้อ', 'ตุ๊กแก', 'ยุงลาย', 'นกแก้ว', 'แพนด้า', 'เสือโคร่ง', 'ลิงกัง', 'เต่าทอง', 'งูเห่า', 'ฮิปโป']
+      },
+      action: {
+        label: '🤸 ท่าทาง / แอ็กชัน',
+        words: ['อาบน้ำ', 'แปรงฟัน', 'เซลฟี่', 'เต้นรำวง', 'ตกปลา', 'ขี่มอเตอร์ไซค์', 'ตักบาตร', 'ว่ายน้ำ', 'ขับรถหลงทาง', 'แอบหลับในห้องประชุม', 'ชนแก้ว', 'เป่าเค้กวันเกิด', 'เล่นกีตาร์', 'ตีแบดมินตัน', 'ซักผ้า', 'ปั่นจักรยาน', 'ร้องคาราโอเกะ', 'ล้างจาน']
+      },
+      party: {
+        label: '🍺 สายปาร์ตี้ & วงเหล้า',
+        words: ['หมดแก้ว', 'ทักหาแฟนเก่า', 'เมาแล้วภาพตัด', 'ชงเข้ม', 'กับแกล้ม', 'คาราโอเกะ', 'ร้านสอง', 'หารค่าเหล้า', 'สายวาร์ปกลับบ้าน', 'แฮงค์โอเวอร์', 'น้ำแข็งหมด', 'โซดาเปิดไม่ออก', 'เมาแล้วร้องไห้', 'เมาแล้วสายเปย์', 'โต๊ะข้างๆ', 'ด่านตรวจ']
+      },
+      movie: {
+        label: '🎬 หนัง & ซีรีส์ดัง',
+        words: ['สัปเหร่อ', 'พี่มากพระโขนง', 'ธี่หยด', 'บุพเพสันนิวาส', 'ไททานิค', 'แฮร์รี่ พอตเตอร์', 'สไปเดอร์แมน', 'อเวนเจอร์ส', 'สควิดเกม', 'โดราเอมอน', 'โคนัน', 'วันพีซ', 'ชินจัง', 'รถไฟฟ้ามาหานะเธอ', 'แฟนฉัน', '4Kings']
+      }
+    };
+
+    function launchChayen() {
+      if (!ensureMinPlayers(2)) return;
+      state.chayen = {
+        phase: 'setup', category: 'food', duration: 60, timeLeft: 60,
+        turnIdx: 0, pool: [], currentWord: '', correctWords: [], passWords: [], timerId: null
+      };
+      goScreen('chayen');
+    }
+
+    function startChayenRound() {
+      stopAllTimers();
+      const ch = state.chayen;
+      const deck = CHAYEN_DECKS[ch.category] || CHAYEN_DECKS.food;
+      ch.pool = [...deck.words].sort(() => Math.random() - 0.5);
+      ch.correctWords = [];
+      ch.passWords = [];
+      ch.timeLeft = ch.duration;
+      ch.currentWord = ch.pool.pop() || 'หมดคำแล้ว!';
+      ch.phase = 'play';
+      Sound.party();
+      render();
+
+      ch.timerId = setInterval(() => {
+        ch.timeLeft -= 1;
+        const timerEl = document.getElementById('chayen-timer');
+        if (timerEl) timerEl.textContent = ch.timeLeft + ' วิ';
+        if (ch.timeLeft <= 5 && ch.timeLeft > 0) Sound.tick(920);
+        if (ch.timeLeft <= 0) {
+          clearInterval(ch.timerId);
+          ch.timerId = null;
+          ch.phase = 'result';
+          Sound.alarm();
+          vibrate([200, 80, 200]);
+          render();
+        }
+      }, 1000);
+    }
+
+    function chayenAnswer(isCorrect) {
+      const ch = state.chayen;
+      if (ch.phase !== 'play') return;
+      if (isCorrect) {
+        ch.correctWords.push(ch.currentWord);
+        Sound.party();
+        vibrate([45]);
+      } else {
+        ch.passWords.push(ch.currentWord);
+        Sound.hit();
+      }
+      if (ch.pool.length === 0) {
+        const deck = CHAYEN_DECKS[ch.category] || CHAYEN_DECKS.food;
+        ch.pool = [...deck.words].sort(() => Math.random() - 0.5);
+      }
+      ch.currentWord = ch.pool.pop();
+      render();
+    }
+
+    function renderChayen() {
+      const ch = state.chayen;
+      const curr = state.players[ch.turnIdx % state.players.length];
+
+      if (ch.phase === 'setup') {
+        return `
+          ${renderTopNav('🧋 เกมชาเย็น (ใบ้คำบนหัว)')}
+          <div class="p-5 rounded-3xl bg-[#141422] border border-orange-500/40 space-y-4">
+            <div class="text-center">
+              <div class="text-5xl mb-1">🧋</div>
+              <div class="text-xs font-bold text-slate-400">ตาของคนทาย</div>
+              <div class="text-2xl font-black text-orange-400">${escapeHtml(curr.name)}</div>
+              <p class="text-xs text-slate-400 mt-1">หันหน้าจอมือถือออกให้เพื่อนใบ้คำ • แตะปุ่มซ้าย (ข้าม) หรือขวา (ถูก!)</p>
+            </div>
+
+            <div>
+              <div class="text-xs font-bold text-slate-300 mb-2">เลือกหมวดคำ:</div>
+              <div class="grid grid-cols-2 gap-2">
+                ${Object.entries(CHAYEN_DECKS).map(([k, v]) => `
+                  <button onclick="state.chayen.category='${k}'; Sound.click(); render();"
+                    class="p-2.5 rounded-2xl text-xs font-extrabold border text-left ${ch.category === k ? 'bg-orange-500 text-white border-orange-300' : 'bg-slate-900 text-slate-300 border-slate-700'}">
+                    ${v.label}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-slate-300">เวลาต่อรอบ:</span>
+              <div class="flex gap-1.5">
+                ${[30, 60, 90].map(sec => `
+                  <button onclick="state.chayen.duration=${sec}; Sound.click(); render();"
+                    class="px-3.5 py-1.5 rounded-xl text-xs font-black border ${ch.duration === sec ? 'bg-amber-400 text-slate-950 border-amber-200' : 'bg-slate-900 text-slate-400 border-slate-700'}">
+                    ${sec} วิ
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <button onclick="startChayenRound()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 via-amber-500 to-pink-600 text-white font-black text-base shadow-xl">
+              ▶ ยกขึ้นหัว เริ่มจับเวลาเลย!
+            </button>
+          </div>
+        `;
+      }
+
+      if (ch.phase === 'play') {
+        return `
+          ${renderTopNav(`🧋 ชาเย็น • ${escapeHtml(curr.name)}`, `<span id="chayen-timer" class="px-3 py-1 rounded-xl bg-red-600 text-white text-sm font-black font-mono">${ch.timeLeft} วิ</span>`)}
+
+          <div class="flex justify-center gap-3 text-xs font-extrabold mb-3">
+            <span class="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300">✅ ถูก ${ch.correctWords.length}</span>
+            <span class="px-3 py-1 rounded-full bg-slate-800 text-slate-400">⏭️ ข้าม ${ch.passWords.length}</span>
+          </div>
+
+          <!-- Giant Word Display -->
+          <div class="p-8 rounded-3xl bg-gradient-to-br from-orange-500 via-amber-500 to-pink-600 text-white text-center shadow-2xl min-h-[210px] flex flex-col items-center justify-center mb-4 border-4 border-white/30">
+            <div class="text-xs font-extrabold tracking-widest opacity-85 mb-2">${CHAYEN_DECKS[ch.category]?.label || ''}</div>
+            <div class="text-4xl sm:text-5xl font-black leading-snug drop-shadow-md">${escapeHtml(ch.currentWord)}</div>
+          </div>
+
+          <!-- Giant Left/Right Tap Buttons -->
+          <div class="grid grid-cols-2 gap-3">
+            <button onclick="chayenAnswer(false)"
+              class="py-6 rounded-3xl bg-rose-600/30 border-2 border-rose-400 text-rose-200 font-black text-xl active:scale-95 transition">
+              ⏭️ ข้าม
+            </button>
+            <button onclick="chayenAnswer(true)"
+              class="py-6 rounded-3xl bg-emerald-500 border-2 border-emerald-200 text-slate-950 font-black text-xl shadow-xl active:scale-95 transition">
+              ✅ ถูก!
+            </button>
+          </div>
+        `;
+      }
+
+      // Result phase
+      return `
+        ${renderTopNav('🧋 สรุปผลเกมชาเย็น!')}
+        <div class="p-5 rounded-3xl bg-[#141422] border-2 border-amber-400/50 text-center space-y-4">
+          <div class="text-5xl">🎉</div>
+          <div>
+            <div class="text-xs font-bold text-slate-400">${escapeHtml(curr.name)} ทายถูกทั้งหมด</div>
+            <div class="text-4xl font-black text-emerald-400 mt-1">${ch.correctWords.length} คำ!</div>
+          </div>
+          <div class="text-left space-y-1.5 max-h-48 overflow-y-auto bg-slate-900/80 p-3 rounded-2xl text-xs">
+            ${ch.correctWords.map(w => `<div class="text-emerald-300 font-bold">✅ ${escapeHtml(w)}</div>`).join('')}
+            ${ch.passWords.map(w => `<div class="text-slate-500">⏭️ ${escapeHtml(w)}</div>`).join('')}
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="recordNightHit(['${curr.id}'], 'เกมชาเย็น', 'ทายได้ ${ch.correctWords.length} คำ'); Sound.hit(); showToast('🧋 ${escapeHtml(curr.name)} โดน (+1)','pink'); state.chayen.turnIdx=(state.chayen.turnIdx+1)%state.players.length; state.chayen.phase='setup'; render();"
+              class="py-3.5 rounded-2xl bg-pink-600/30 border border-pink-400 text-pink-200 font-extrabold text-xs">
+              🔥 โดน (+1) & คนถัดไป
+            </button>
+            <button onclick="state.chayen.turnIdx=(state.chayen.turnIdx+1)%state.players.length; state.chayen.phase='setup'; Sound.click(); render();"
+              class="py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-slate-950 font-black text-xs">
+              ✅ ผ่าน! คนถัดไป →
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
     function render(animateFlip = false) {
       const app = document.getElementById('app');
       if (state.screen === 'hub') app.innerHTML = renderHub();
@@ -2139,6 +2888,10 @@
       else if (state.screen === 'undercover') app.innerHTML = renderUndercover();
       else if (state.screen === 'forbidden') app.innerHTML = renderForbidden();
       else if (state.screen === 'numbomb') app.innerHTML = renderNumBomb();
+      else if (state.screen === 'croc') app.innerHTML = renderCroc();
+      else if (state.screen === 'monopoly') app.innerHTML = renderMonopoly();
+      else if (state.screen === 'bottle') app.innerHTML = renderBottle();
+      else if (state.screen === 'chayen') app.innerHTML = renderChayen();
       else if (state.screen === 'leaderboard') app.innerHTML = renderLeaderboard();
     }
 
