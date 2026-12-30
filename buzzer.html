@@ -197,7 +197,14 @@
       peer: null,
       conns: {}, // playerId -> DataConnection
       players: [], // { id, name, color, score, lockedThisQ }
-      questions: [...DEFAULT_QUESTIONS],
+      questions: (() => {
+        try {
+          const raw = localStorage.getItem('ohana_wg_questions_v1');
+          const parsed = raw ? JSON.parse(raw) : null;
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        } catch (e) {}
+        return DEFAULT_QUESTIONS.map(q => ({ ...q }));
+      })(),
       qIdx: 0,
       phase: 'lobby', // 'lobby' | 'hidden' | 'open' | 'buzzed' | 'revealed' | 'finished'
       showHint: false,
@@ -544,54 +551,201 @@
       `;
     }
 
-    function openAddQuestionModal() {
+    function saveQuestions() {
+      try {
+        localStorage.setItem('ohana_wg_questions_v1', JSON.stringify(state.questions));
+      } catch (e) {
+        showToast('บันทึกภาพลงเครื่องไม่พอ (ไฟล์ใหญ่) แต่ยังเล่นในรอบนี้ได้ปกติครับ', 'gold');
+      }
+    }
+
+    function readResizedImage(file, cb) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 1080;
+          let w = img.width, h = img.height;
+          if (w > maxW) { h = Math.round(h * (maxW / w)); w = maxW; }
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          cb(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.onerror = () => cb(reader.result);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function openManageQuestionsModal() {
       Sound.click();
+      const rows = state.questions.map((q, i) => `
+        <div class="flex items-center gap-2.5 p-2.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+          <span class="text-xs font-mono font-black text-slate-500 w-5 text-center shrink-0">${i + 1}</span>
+          <img src="${q.img}" alt="" class="w-20 h-12 rounded-xl object-cover bg-slate-950 border border-slate-700 shrink-0" />
+          <div class="flex-1 min-w-0">
+            <div class="text-sm font-extrabold text-white truncate">${escapeHtml(q.answer)}</div>
+            <div class="text-[11px] text-slate-400 truncate">${escapeHtml(q.hint || '-')}</div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button onclick="moveQuestion(${i}, -1)" ${i === 0 ? 'disabled' : ''} title="เลื่อนขึ้น" class="w-7 h-7 rounded-lg bg-slate-800 text-slate-200 disabled:opacity-30 text-xs font-bold">↑</button>
+            <button onclick="moveQuestion(${i}, 1)" ${i === state.questions.length - 1 ? 'disabled' : ''} title="เลื่อนลง" class="w-7 h-7 rounded-lg bg-slate-800 text-slate-200 disabled:opacity-30 text-xs font-bold">↓</button>
+            <button onclick="openEditQuestionModal(${i})" title="แก้ไข/เปลี่ยนรูป" class="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-bold">✏️</button>
+            <button onclick="deleteQuestion(${i})" title="ลบออก" class="w-7 h-7 rounded-lg bg-red-500/20 text-red-400 text-xs font-bold">✕</button>
+          </div>
+        </div>
+      `).join('');
+
       document.getElementById('modal-root').innerHTML = `
-        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
-          <div class="w-full max-w-md bg-[#141422] border border-slate-700 rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-2xl">
-            <div class="flex items-center justify-between">
-              <h3 class="text-base font-extrabold text-white">➕ เพิ่มภาพทายคำเอง</h3>
+        <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-xl max-h-[90vh] bg-[#131320] border border-slate-700 rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-base font-extrabold text-white">🖼️ จัดการภาพทั้งหมด (${state.questions.length} ข้อ)</h3>
+                <p class="text-xs text-slate-400">เพิ่มใหม่ • แก้ไข/เปลี่ยนรูป • ลบออก • เรียงลำดับ • สุ่ม</p>
+              </div>
               <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
             </div>
-            <div>
-              <label class="text-xs font-bold text-slate-300 block mb-1">1. เลือกไฟล์ภาพ (.jpg / .png)</label>
-              <input id="add-q-file" type="file" accept="image/*" class="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-orange-500 file:text-white file:font-bold" />
+
+            <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap gap-2 bg-[#0f0f1a]">
+              <button onclick="openEditQuestionModal(-1)" class="px-3.5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-pink-600 text-white text-xs font-black">➕ เพิ่มภาพใหม่</button>
+              <button onclick="shuffleQuestions()" class="px-3.5 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-extrabold">🔀 สุ่มลำดับทั้งหมด</button>
+              <button onclick="resetDefaultQuestions()" class="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold ml-auto">↺ รีเซ็ต 10 ภาพเดิม</button>
             </div>
-            <div>
-              <label class="text-xs font-bold text-slate-300 block mb-1">2. เฉลยคำตอบ</label>
-              <input id="add-q-ans" type="text" placeholder="เช่น โกดัง" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+
+            <div class="p-4 overflow-y-auto space-y-2 flex-1">
+              ${rows || '<div class="text-center py-8 text-xs text-slate-500">ยังไม่มีภาพ กดปุ่ม "➕ เพิ่มภาพใหม่" ด้านบนได้เลยครับ</div>'}
             </div>
-            <div>
-              <label class="text-xs font-bold text-slate-300 block mb-1">3. คำใบ้ (ไม่บังคับ)</label>
-              <input id="add-q-hint" type="text" placeholder="เช่น โกลฟุตบอล + เสียงดัง" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
-            </div>
-            <button onclick="submitNewQuestion()" class="w-full py-3 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-sm">เพิ่มเข้าชุดคำถาม</button>
           </div>
         </div>
       `;
     }
 
-    function submitNewQuestion() {
-      const fileInp = document.getElementById('add-q-file');
-      const ans = (document.getElementById('add-q-ans')?.value || '').trim();
-      const hint = (document.getElementById('add-q-hint')?.value || '').trim();
-      if (!fileInp.files?.[0] || !ans) return showToast('กรุณาเลือกรูปและพิมพ์เฉลยครับ', 'pink');
+    function moveQuestion(idx, delta) {
+      const t = idx + delta;
+      if (t < 0 || t >= state.questions.length) return;
+      [state.questions[idx], state.questions[t]] = [state.questions[t], state.questions[idx]];
+      saveQuestions();
+      Sound.click();
+      openManageQuestionsModal();
+      render();
+    }
 
-      const reader = new FileReader();
-      reader.onload = () => {
-        state.questions.push({
-          id: 'custom_' + Date.now(),
-          img: reader.result,
-          answer: ans,
-          hint: hint || 'ไม่มีคำใบ้',
-          category: 'ภาพเพิ่มเอง'
-        });
+    function deleteQuestion(idx) {
+      if (state.questions.length <= 1) return showToast('ต้องเหลืออย่างน้อย 1 ภาพนะครับ', 'pink');
+      const removed = state.questions.splice(idx, 1)[0];
+      if (state.qIdx >= state.questions.length) state.qIdx = Math.max(0, state.questions.length - 1);
+      saveQuestions();
+      Sound.click();
+      showToast(`ลบข้อ "${removed.answer}" ออกแล้ว`, 'orange');
+      openManageQuestionsModal();
+      render();
+    }
+
+    function shuffleQuestions() {
+      for (let i = state.questions.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [state.questions[i], state.questions[j]] = [state.questions[j], state.questions[i]];
+      }
+      state.qIdx = 0;
+      saveQuestions();
+      Sound.open();
+      showToast('🔀 สุ่มลำดับภาพทั้งหมดใหม่แล้ว!', 'emerald');
+      openManageQuestionsModal();
+      render();
+    }
+
+    function resetDefaultQuestions() {
+      state.questions = DEFAULT_QUESTIONS.map(q => ({ ...q }));
+      state.qIdx = 0;
+      saveQuestions();
+      Sound.click();
+      showToast('↺ รีเซ็ตกลับเป็น 10 ภาพต้นฉบับแล้ว', 'gold');
+      openManageQuestionsModal();
+      render();
+    }
+
+    let editingQuestionIdx = -1;
+    function openEditQuestionModal(idx) {
+      Sound.click();
+      editingQuestionIdx = idx;
+      const isNew = idx < 0;
+      const q = isNew ? { img: '', answer: '', hint: '', category: 'ภาพเพิ่มเอง' } : state.questions[idx];
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) openManageQuestionsModal()">
+          <div class="w-full max-w-md bg-[#141422] border border-slate-700 rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-extrabold text-white">${isNew ? '➕ เพิ่มภาพทายคำใหม่' : `✏️ แก้ไขข้อที่ ${idx + 1}`}</h3>
+              <button onclick="openManageQuestionsModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+            ${!isNew ? `
+              <div class="rounded-2xl overflow-hidden bg-slate-950 border border-slate-700 aspect-video">
+                <img id="edit-q-preview" src="${q.img}" alt="" class="w-full h-full object-cover" />
+              </div>
+            ` : `
+              <div id="edit-q-preview-wrap" class="hidden rounded-2xl overflow-hidden bg-slate-950 border border-slate-700 aspect-video">
+                <img id="edit-q-preview" src="" alt="" class="w-full h-full object-cover" />
+              </div>
+            `}
+            <div>
+              <label class="text-xs font-bold text-slate-300 block mb-1">${isNew ? '1. เลือกไฟล์ภาพ (.jpg / .png)' : '1. เปลี่ยนรูปใหม่ (เว้นว่างถ้าใช้รูปเดิม)'}</label>
+              <input id="edit-q-file" type="file" accept="image/*" onchange="if(this.files?.[0]){ const r=new FileReader(); r.onload=()=>{ const p=document.getElementById('edit-q-preview'); const w=document.getElementById('edit-q-preview-wrap'); if(p) p.src=r.result; if(w) w.classList.remove('hidden'); }; r.readAsDataURL(this.files[0]); }"
+                class="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-orange-500 file:text-white file:font-bold" />
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-300 block mb-1">2. เฉลยคำตอบ</label>
+              <input id="edit-q-ans" type="text" value="${escapeHtml(q.answer)}" placeholder="เช่น โกดัง" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-xs font-bold text-slate-300 block mb-1">3. คำใบ้</label>
+                <input id="edit-q-hint" type="text" value="${escapeHtml(q.hint)}" placeholder="คำใบ้ (ไม่บังคับ)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-300 block mb-1">4. หมวด</label>
+                <input id="edit-q-cat" type="text" value="${escapeHtml(q.category || 'ทั่วไป')}" placeholder="เช่น งานก่อสร้าง" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+              </div>
+            </div>
+            <div class="flex gap-2 pt-1">
+              <button onclick="openManageQuestionsModal()" class="px-4 py-3 rounded-2xl bg-slate-800 text-slate-300 text-xs font-bold">กลับ</button>
+              <button onclick="submitEditedQuestion()" class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-sm">${isNew ? 'เพิ่มเข้าชุดคำถาม' : 'บันทึกการแก้ไข'}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function submitEditedQuestion() {
+      const fileInp = document.getElementById('edit-q-file');
+      const ans = (document.getElementById('edit-q-ans')?.value || '').trim();
+      const hint = (document.getElementById('edit-q-hint')?.value || '').trim();
+      const cat = (document.getElementById('edit-q-cat')?.value || '').trim() || 'ทั่วไป';
+      const isNew = editingQuestionIdx < 0;
+
+      if (!ans) return showToast('กรุณาพิมพ์เฉลยคำตอบครับ', 'pink');
+      if (isNew && !fileInp.files?.[0]) return showToast('กรุณาเลือกรูปภาพครับ', 'pink');
+
+      const finish = (imgData) => {
+        if (isNew) {
+          state.questions.push({ id: 'custom_' + Date.now(), img: imgData, answer: ans, hint: hint || 'ไม่มีคำใบ้', category: cat });
+          showToast(`เพิ่มภาพ "${ans}" เรียบร้อย!`, 'emerald');
+        } else {
+          const target = state.questions[editingQuestionIdx];
+          target.answer = ans;
+          target.hint = hint || 'ไม่มีคำใบ้';
+          target.category = cat;
+          if (imgData) target.img = imgData;
+          showToast(`แก้ไขข้อ "${ans}" เรียบร้อย!`, 'emerald');
+        }
+        saveQuestions();
         Sound.correct();
-        showToast(`เพิ่มภาพ "${ans}" เรียบร้อย! (รวม ${state.questions.length} ข้อ)`, 'emerald');
-        closeModal();
+        openManageQuestionsModal();
         render();
       };
-      reader.readAsDataURL(fileInp.files[0]);
+
+      if (fileInp.files?.[0]) readResizedImage(fileInp.files[0], finish);
+      else finish(null);
     }
 
     // =========================================================
@@ -605,7 +759,7 @@
               🔔 REAL-TIME BUZZER WORD GUESS
             </div>
             <h1 class="text-4xl font-black text-gradient leading-tight">เกมทายคำจากภาพ</h1>
-            <p class="text-xs text-slate-400 mt-1.5">เปิดภาพบนจอใหญ่ • แชร์ลิงก์ให้เพื่อนกดกระดิ่งแย่งตอบแบบ Real-Time!</p>
+            <p class="text-xs text-slate-400 mt-1.5">เปิดภาพบนจอใหญ่ • แชร์ลิงก์/QR ให้เพื่อนกดกระดิ่งแย่งตอบแบบ Real-Time!</p>
           </div>
 
           <div class="space-y-3">
@@ -627,14 +781,22 @@
               </div>
             </button>
 
-            <button onclick="startHost(true)"
-              class="w-full p-4 rounded-2xl bg-slate-900/90 border border-slate-700 text-slate-200 text-left active:scale-[0.98] transition flex items-center gap-3.5">
-              <span class="text-2xl">🧪</span>
-              <div>
-                <div class="text-sm font-extrabold text-amber-300">โหมดทดลองเล่น / เล่นจอเดียว (Offline Demo)</div>
-                <div class="text-xs text-slate-400">ลองเปิดภาพทั้ง 10 ข้อ + จำลองปุ่มกระดิ่ง 4 ทีมได้ทันทีโดยไม่ต้องต่อเน็ต</div>
-              </div>
-            </button>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button onclick="openManageQuestionsModal()"
+                class="p-3.5 rounded-2xl bg-slate-900/90 border border-amber-400/40 text-left active:scale-[0.98] transition">
+                <div class="text-xl mb-1">🖼️</div>
+                <div class="text-xs font-extrabold text-amber-300">จัดการภาพ (${state.questions.length})</div>
+                <div class="text-[11px] text-slate-400">เพิ่ม • แก้ไข • ลบ • สุ่ม</div>
+              </button>
+              <button onclick="startHost(true)"
+                class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-700 text-left active:scale-[0.98] transition">
+                <div class="text-xl mb-1">🧪</div>
+                <div class="text-xs font-extrabold text-slate-200">ทดลองเล่น (Demo)</div>
+                <div class="text-[11px] text-slate-400">จำลอง 4 ทีมบนจอเดียว</div>
+              </button>
+            </div>
+
+            <a href="./index.html" class="inline-block text-xs text-slate-500 hover:text-slate-300 underline pt-1">← กลับไปหน้า Party Hub</a>
           </div>
         </div>
       `;
@@ -655,9 +817,9 @@
             </span>
           </div>
           <div class="flex items-center gap-1.5">
-            ${!state.isDemo ? `<button onclick="openQrModal()" class="px-3 py-1.5 rounded-xl bg-amber-400/20 border border-amber-400/45 text-amber-200 text-xs font-extrabold">📱 QR เข้าห้อง</button>` : ''}
-            ${!state.isDemo ? `<button onclick="copyJoinLink()" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-extrabold">🔗 คัดลอกลิงก์</button>` : ''}
-            <button onclick="openAddQuestionModal()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-orange-300">+ เพิ่มภาพ</button>
+            ${!state.isDemo ? `<button onclick="openQrModal()" class="px-3 py-1.5 rounded-xl bg-amber-400/20 border border-amber-400/45 text-amber-200 text-xs font-extrabold">📱 QR</button>` : ''}
+            ${!state.isDemo ? `<button onclick="copyJoinLink()" class="px-2.5 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-extrabold">🔗 ลิงก์</button>` : ''}
+            <button onclick="openManageQuestionsModal()" class="px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-orange-300">🖼️ จัดการภาพ (${state.questions.length})</button>
             <button onclick="Sound.enabled=!Sound.enabled; render();" class="w-8 h-8 rounded-xl bg-slate-800 text-xs flex items-center justify-center">${Sound.enabled ? '🔊' : '🔇'}</button>
           </div>
         </header>
