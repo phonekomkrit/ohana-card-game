@@ -503,11 +503,14 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
           players: state.players,
+          quickMode: state.quickMode,
+          quickCount: state.quickCount,
           penaltyLabel: state.penaltyLabel,
           initialKingRule: state.initialKingRule,
           ohanaRules: state.ohanaRules,
           tier: state.tier,
           customPrompts: state.customPrompts,
+          customPenalties: state.customPenalties,
           nightHistory: state.nightHistory.slice(0, 60)
         }));
       } catch (e) {}
@@ -516,8 +519,10 @@
     const saved = loadSaved();
 
     const state = {
-      screen: 'hub', // 'hub' | 'ohana' | 'truth' | 'never' | 'likely' | 'bomb' | 'undercover' | 'forbidden' | 'numbomb' | 'leaderboard'
+      screen: 'hub',
       showPlayerEditor: false,
+      quickMode: saved?.quickMode ?? false,
+      quickCount: saved?.quickCount || 6,
       players: saved?.players?.length ? saved.players : [
         { id: 'p1', name: 'อาร์ม', color: AVATAR_COLORS[0], hits: 0, foulHits: 0 },
         { id: 'p2', name: 'อู๊ด', color: AVATAR_COLORS[1], hits: 0, foulHits: 0 },
@@ -529,6 +534,7 @@
       ohanaRules: saved?.ohanaRules ? { ...DEFAULT_OHANA_RULES, ...saved.ohanaRules } : JSON.parse(JSON.stringify(DEFAULT_OHANA_RULES)),
       tier: saved?.tier || 'roast', // 'chill' | 'roast' | 'spicy'
       customPrompts: saved?.customPrompts || { truth: [], never: [], likely: [] },
+      customPenalties: saved?.customPenalties || [],
       nightHistory: saved?.nightHistory || [],
 
       // 1. OHANA Card runtime
@@ -616,6 +622,13 @@
         correctWords: [],
         passWords: [],
         timerId: null
+      },
+
+      // 13. Mystery Punishment Box runtime
+      mystery: {
+        boxes: [], // 9 boxes: { id, opened, item }
+        lastOpened: null,
+        turnIdx: 0
       }
     };
 
@@ -756,7 +769,46 @@
       render();
     }
 
+    function setQuickMode(enabled) {
+      state.quickMode = enabled;
+      if (enabled) {
+        // Ensure generic players exist for seat-based games without losing custom named list
+        if (!state._namedBackup && state.players.length) state._namedBackup = state.players;
+        state.players = Array.from({ length: Math.max(3, state.quickCount) }, (_, i) => ({
+          id: 'q_' + (i + 1),
+          name: `คนที่ ${i + 1}`,
+          color: AVATAR_COLORS[i % AVATAR_COLORS.length],
+          hits: 0, foulHits: 0
+        }));
+      } else if (state._namedBackup && state._namedBackup.length) {
+        state.players = state._namedBackup;
+        state._namedBackup = null;
+      }
+      saveData();
+      Sound.click();
+      render();
+    }
+
+    function setQuickCount(n) {
+      state.quickCount = Math.max(2, Math.min(12, n));
+      if (state.quickMode) {
+        state.players = Array.from({ length: state.quickCount }, (_, i) => ({
+          id: 'q_' + (i + 1),
+          name: `คนที่ ${i + 1}`,
+          color: AVATAR_COLORS[i % AVATAR_COLORS.length],
+          hits: 0, foulHits: 0
+        }));
+      }
+      saveData();
+      Sound.click();
+      render();
+    }
+
     function ensureMinPlayers(min = 2) {
+      if (state.quickMode) {
+        if (state.players.length < min) setQuickCount(Math.max(min, state.quickCount));
+        return true;
+      }
       if (state.players.length < min) {
         showToast(`เพิ่มผู้เล่นอย่างน้อย ${min} คนก่อนนะครับ!`, 'pink');
         state.showPlayerEditor = true;
@@ -1403,7 +1455,8 @@
         { id: 'croc', icon: '🐊', name: 'กดฟันจระเข้', sub: 'วัดดวงกดฟัน ใครโดนงับดื่ม!', grad: 'from-lime-500/25 to-emerald-600/15 border-lime-400/50', action: 'launchCroc()' },
         { id: 'monopoly', icon: '🎲', name: 'เศรษฐีวงเหล้า', sub: 'ทอยเต๋าเดินกระดาน 16 ช่อง!', grad: 'from-yellow-500/25 to-orange-500/15 border-yellow-400/50', action: 'launchMonopoly()' },
         { id: 'bottle', icon: '🍾', name: 'หมุนขวดวงเหล้า', sub: 'หมุนชี้คนโดน + สุ่มคำสั่ง!', grad: 'from-sky-500/25 to-indigo-500/15 border-sky-400/50', action: 'launchBottle()' },
-        { id: 'chayen', icon: '🧋', name: 'เกมชาเย็น', sub: 'ใบ้คำบนหัว 60 วิ • 6 หมวด!', grad: 'from-orange-600/25 to-amber-500/20 border-orange-400/55', action: 'launchChayen()' }
+        { id: 'chayen', icon: '🧋', name: 'เกมชาเย็น', sub: 'ใบ้คำบนหัว 60 วิ • 6 หมวด!', grad: 'from-orange-600/25 to-amber-500/20 border-orange-400/55', action: 'launchChayen()' },
+        { id: 'mystery', icon: '🎁', name: 'กล่องสุ่มบทลงโทษ', sub: 'เปิดกล่องวัดดวง 9 กล่อง • เพิ่มเองได้!', grad: 'from-rose-600/25 to-amber-500/20 border-rose-400/55', action: 'launchMystery()' }
       ];
 
       return `
@@ -1414,9 +1467,11 @@
             <h1 class="text-2xl font-black text-gradient-ohana leading-tight">PARTY HUB</h1>
           </div>
           <div class="flex items-center gap-1.5">
-            <button onclick="goScreen('leaderboard')" class="px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold flex items-center gap-1">
-              🏆 ${totalHits}
-            </button>
+            ${!state.quickMode ? `
+              <button onclick="goScreen('leaderboard')" class="px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold flex items-center gap-1">
+                🏆 ${totalHits}
+              </button>
+            ` : ''}
             <button onclick="Sound.enabled=!Sound.enabled; if(Sound.enabled) Sound.click(); render();" class="w-9 h-9 rounded-xl bg-slate-800/90 border border-slate-700 text-sm flex items-center justify-center">
               ${Sound.enabled ? '🔊' : '🔇'}
             </button>
@@ -1424,7 +1479,7 @@
         </header>
 
         <!-- Night Leaderboard Banner -->
-        ${totalHits > 0 && topDrinker ? `
+        ${!state.quickMode && totalHits > 0 && topDrinker ? `
           <button onclick="goScreen('leaderboard')" class="w-full mb-3 px-4 py-2.5 rounded-2xl bg-gradient-to-r from-orange-500/20 via-pink-600/20 to-amber-500/15 border border-orange-400/40 flex items-center justify-between text-left">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="text-xl">🔥</span>
@@ -1437,63 +1492,88 @@
           </button>
         ` : ''}
 
-        <!-- Shared Players Panel -->
-        <section class="bg-[#141422]/95 border border-slate-800 rounded-3xl p-3.5 mb-4 shadow-xl">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-extrabold text-white">👥 ผู้เล่นในวง</span>
-              <span class="px-2 py-0.5 rounded-full bg-slate-800 text-orange-400 text-xs font-bold">${state.players.length} คน</span>
-            </div>
-            <button onclick="state.showPlayerEditor=!state.showPlayerEditor; Sound.click(); render();"
-              class="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-cyan-300">
-              ${state.showPlayerEditor ? 'ซ่อน ▲' : '✏️ จัดการ / เพิ่มชื่อ'}
+        <!-- Shared Players / Quick Mode Panel -->
+        <section class="bg-[#141422]/95 border border-slate-800 rounded-3xl p-3.5 mb-4 shadow-xl space-y-2.5">
+          <!-- Mode Switcher -->
+          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-950/90 border border-slate-800">
+            <button onclick="setQuickMode(true)"
+              class="py-2 px-2 rounded-xl text-xs font-extrabold transition ${state.quickMode ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'}">
+              ⚡ เล่นด่วน (ไม่ใส่ชื่อ)
+            </button>
+            <button onclick="setQuickMode(false)"
+              class="py-2 px-2 rounded-xl text-xs font-extrabold transition ${!state.quickMode ? 'bg-gradient-to-r from-orange-500 to-pink-600 text-white shadow' : 'text-slate-400 hover:text-white'}">
+              👥 ใส่ชื่อผู้เล่น (${state.quickMode ? (state._namedBackup?.length || 4) : state.players.length})
             </button>
           </div>
 
-          <!-- Compact Player Chips -->
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pt-2.5 pb-0.5">
-            ${state.players.map(p => `
-              <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs">
-                <span class="w-4 h-4 rounded-full inline-block" style="background:${p.color}"></span>
-                <span class="font-bold text-slate-200">${escapeHtml(p.name)}</span>
-                ${p.hits > 0 ? `<span class="text-orange-400 font-black">🔥${p.hits}</span>` : ''}
+          ${state.quickMode ? `
+            <div class="flex items-center justify-between gap-2 px-1 pt-0.5">
+              <div class="text-xs text-slate-300">
+                <span class="text-amber-300 font-bold">ไม่ต้องพิมพ์ชื่อ!</span> กดเข้าเกมเล่นวนกันได้เลย
               </div>
-            `).join('')}
-          </div>
-
-          ${state.showPlayerEditor ? `
-            <div class="mt-3 pt-3 border-t border-slate-800 space-y-3">
-              <form onsubmit="event.preventDefault(); const inp=document.getElementById('hub-player-inp'); addPlayer(inp.value); inp.value=''; inp.focus();" class="flex gap-2">
-                <input id="hub-player-inp" type="text" placeholder="พิมพ์ชื่อเพื่อนแล้วกดเพิ่ม..." maxlength="20"
-                  class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-orange-500" />
-                <button type="submit" class="px-4 py-2 rounded-xl bg-orange-500 text-white text-xs font-extrabold">+ เพิ่ม</button>
-              </form>
-
-              <div class="flex items-center justify-between text-xs">
-                <span class="text-slate-400">เรียงตามที่นั่งจริง (ซ้าย-ขวา OHANA)</span>
-                <button onclick="loadSamplePlayers()" class="text-cyan-400 font-bold underline">โหลดแก๊งตัวอย่าง 6 คน</button>
-              </div>
-
-              <div class="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                ${state.players.map((p, i) => `
-                  <div class="flex items-center gap-2 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5">
-                    <span class="text-xs font-mono text-slate-500 w-4">${i + 1}</span>
-                    <span class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black text-slate-950 shrink-0" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
-                    <span class="flex-1 text-xs font-bold text-white truncate">${escapeHtml(p.name)}</span>
-                    <button onclick="movePlayer(${i}, -1)" ${i===0?'disabled':''} class="w-6 h-6 rounded bg-slate-800 text-slate-300 disabled:opacity-30 text-xs">↑</button>
-                    <button onclick="movePlayer(${i}, 1)" ${i===state.players.length-1?'disabled':''} class="w-6 h-6 rounded bg-slate-800 text-slate-300 disabled:opacity-30 text-xs">↓</button>
-                    <button onclick="removePlayer('${p.id}')" class="w-6 h-6 rounded bg-red-500/20 text-red-400 text-xs">✕</button>
-                  </div>
-                `).join('')}
-              </div>
-
-              <div>
-                <label class="text-xs font-bold text-slate-400 block mb-1">🥃 บทลงโทษหลักของวง</label>
-                <input type="text" value="${escapeHtml(state.penaltyLabel)}" oninput="state.penaltyLabel=this.value; saveData();"
-                  class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white" />
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="setQuickCount(state.quickCount - 1)" class="w-7 h-7 rounded-lg bg-slate-800 text-white font-black text-sm">−</button>
+                <span class="text-xs font-black text-amber-300 w-10 text-center">${state.quickCount} คน</span>
+                <button onclick="setQuickCount(state.quickCount + 1)" class="w-7 h-7 rounded-lg bg-slate-800 text-white font-black text-sm">+</button>
               </div>
             </div>
-          ` : ''}
+          ` : `
+            <div class="flex items-center justify-between gap-2 pt-0.5">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-extrabold text-slate-300">รายชื่อในวง</span>
+                <span class="px-2 py-0.5 rounded-full bg-slate-800 text-orange-400 text-xs font-bold">${state.players.length} คน</span>
+              </div>
+              <button onclick="state.showPlayerEditor=!state.showPlayerEditor; Sound.click(); render();"
+                class="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-cyan-300">
+                ${state.showPlayerEditor ? 'ซ่อน ▲' : '✏️ จัดการ / เพิ่มชื่อ'}
+              </button>
+            </div>
+
+            <!-- Compact Player Chips -->
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              ${state.players.map(p => `
+                <div class="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs">
+                  <span class="w-4 h-4 rounded-full inline-block" style="background:${p.color}"></span>
+                  <span class="font-bold text-slate-200">${escapeHtml(p.name)}</span>
+                  ${p.hits > 0 ? `<span class="text-orange-400 font-black">🔥${p.hits}</span>` : ''}
+                </div>
+              `).join('')}
+            </div>
+
+            ${state.showPlayerEditor ? `
+              <div class="mt-2 pt-3 border-t border-slate-800 space-y-3">
+                <form onsubmit="event.preventDefault(); const inp=document.getElementById('hub-player-inp'); addPlayer(inp.value); inp.value=''; inp.focus();" class="flex gap-2">
+                  <input id="hub-player-inp" type="text" placeholder="พิมพ์ชื่อเพื่อนแล้วกดเพิ่ม..." maxlength="20"
+                    class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-orange-500" />
+                  <button type="submit" class="px-4 py-2 rounded-xl bg-orange-500 text-white text-xs font-extrabold">+ เพิ่ม</button>
+                </form>
+
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-slate-400">เรียงตามที่นั่งจริง (ซ้าย-ขวา OHANA)</span>
+                  <button onclick="loadSamplePlayers()" class="text-cyan-400 font-bold underline">โหลดแก๊งตัวอย่าง 6 คน</button>
+                </div>
+
+                <div class="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  ${state.players.map((p, i) => `
+                    <div class="flex items-center gap-2 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5">
+                      <span class="text-xs font-mono text-slate-500 w-4">${i + 1}</span>
+                      <span class="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black text-slate-950 shrink-0" style="background:${p.color}">${escapeHtml(p.name.slice(0,2))}</span>
+                      <span class="flex-1 text-xs font-bold text-white truncate">${escapeHtml(p.name)}</span>
+                      <button onclick="movePlayer(${i}, -1)" ${i===0?'disabled':''} class="w-6 h-6 rounded bg-slate-800 text-slate-300 disabled:opacity-30 text-xs">↑</button>
+                      <button onclick="movePlayer(${i}, 1)" ${i===state.players.length-1?'disabled':''} class="w-6 h-6 rounded bg-slate-800 text-slate-300 disabled:opacity-30 text-xs">↓</button>
+                      <button onclick="removePlayer('${p.id}')" class="w-6 h-6 rounded bg-red-500/20 text-red-400 text-xs">✕</button>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <div>
+                  <label class="text-xs font-bold text-slate-400 block mb-1">🥃 บทลงโทษหลักของวง</label>
+                  <input type="text" value="${escapeHtml(state.penaltyLabel)}" oninput="state.penaltyLabel=this.value; saveData();"
+                    class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white" />
+                </div>
+              </div>
+            ` : ''}
+          `}
         </section>
 
         <!-- Featured Company Big-Screen Game -->
@@ -1511,10 +1591,10 @@
           </div>
         </a>
 
-        <!-- 8 Games Grid -->
+        <!-- Games Grid -->
         <div class="mb-2 flex items-center justify-between">
-          <h2 class="text-sm font-extrabold text-white">🎮 เกมปาร์ตี้วงเหล้า (12 เกม)</h2>
-          <span class="text-xs text-slate-400">สะสมยอดโดนข้ามเกมอัตโนมัติ</span>
+          <h2 class="text-sm font-extrabold text-white">🎮 เกมปาร์ตี้วงเหล้า (13 เกม)</h2>
+          <span class="text-xs text-slate-400">${state.quickMode ? '⚡ โหมดไม่ใส่ชื่อ' : 'สะสมยอดโดนข้ามเกม'}</span>
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
@@ -1536,6 +1616,10 @@
     function renderOhanaAction(card, drawer) {
       const rank = card.rank;
       const g = state.ohana;
+
+      if (state.quickMode && !['7', '9', 'K'].includes(rank)) {
+        return `<button onclick="ohanaNext([], '')" class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 via-pink-600 to-amber-500 text-white font-black text-base shadow-lg active:scale-[0.98]">➡️ จั่วใบถัดไป</button>`;
+      }
 
       if (rank === 'A' || rank === '10') {
         const lbl = rank === 'A' ? 'โดนคนเดียว (A)' : 'เลอะโปะแป้ง (10)';
@@ -2252,12 +2336,14 @@
         <div class="text-center mb-3">
           ${c.snapped && victim ? `
             <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-red-600/30 border border-red-400 text-sm font-black text-red-200 animate-bounce">
-              🐊 งับเข้าให้!! ${escapeHtml(victim.name)} โดน (+1)
+              ${state.quickMode ? '🐊 งับเข้าให้!! คนที่เพิ่งกดโดนเต็มๆ!' : `🐊 งับเข้าให้!! ${escapeHtml(victim.name)} โดน (+1)`}
             </div>
           ` : `
             <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-sm font-bold text-slate-200">
-              <span class="w-2.5 h-2.5 rounded-full animate-pulse" style="background:${curr.color}"></span>
-              ตาของ <strong class="text-lime-400 text-base">${escapeHtml(curr.name)}</strong> เลือกกดฟัน 1 ซี่!
+              ${state.quickMode
+                ? '⚡ ผลัดกันจิ้มฟันจระเข้ทีละ 1 ซี่!'
+                : `<span class="w-2.5 h-2.5 rounded-full animate-pulse" style="background:${curr.color}"></span> ตาของ <strong class="text-lime-400 text-base">${escapeHtml(curr.name)}</strong> เลือกกดฟัน 1 ซี่!`
+              }
             </span>
           `}
         </div>
@@ -2630,8 +2716,10 @@
 
         <!-- Circular Table with Players & Bottle -->
         <div class="relative w-full max-w-[330px] aspect-square mx-auto my-2 rounded-full bg-gradient-to-br from-[#19162e] to-[#0d0d18] border-4 border-sky-500/35 shadow-2xl flex items-center justify-center">
-          <!-- Players around the circle -->
-          ${state.players.map((p, i) => {
+          ${state.quickMode ? `
+            <div class="absolute inset-4 rounded-full border-2 border-dashed border-sky-500/25 pointer-events-none"></div>
+            <div class="absolute top-3 text-[11px] font-bold text-sky-300/70">วางมือถือกลางวงแล้วกดหมุน!</div>
+          ` : state.players.map((p, i) => {
             const rad = ((i * (360 / n)) - 90) * (Math.PI / 180);
             const r = 41; // % from center
             const x = 50 + r * Math.cos(rad);
@@ -2669,17 +2757,21 @@
         ${selected ? `
           <div class="p-4 rounded-3xl bg-[#16142a] border-2 border-amber-400/60 text-center space-y-3 mt-2 shadow-xl">
             <div class="text-xs font-bold text-sky-300">🍾 ปากขวดชี้ไปที่...</div>
-            <div class="text-2xl font-black text-amber-300">${escapeHtml(selected.name)}!</div>
+            <div class="text-2xl font-black text-amber-300">${state.quickMode ? '🎯 คนที่ปากขวดชี้โดน!' : escapeHtml(selected.name) + '!'}</div>
             <div class="text-sm font-bold text-white">${escapeHtml(b.challengeText)}</div>
-            <div class="grid grid-cols-2 gap-2 pt-1">
-              <button onclick="recordNightHit(['${selected.id}'], 'หมุนขวด', 'ปากขวดชี้โดน'); Sound.hit(); showToast('🍾 ${escapeHtml(selected.name)} โดน (+1)','pink'); spinBottle();"
-                class="py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-xs">
-                🔥 บันทึกโดน (+1) & หมุนต่อ
-              </button>
-              <button onclick="spinBottle()" class="py-3.5 rounded-2xl bg-slate-800 text-slate-200 font-bold text-xs">
-                🔄 หมุนใหม่เลย
-              </button>
-            </div>
+            ${state.quickMode ? `
+              <button onclick="spinBottle()" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white font-black text-sm">🍾 หมุนขวดรอบต่อไป!</button>
+            ` : `
+              <div class="grid grid-cols-2 gap-2 pt-1">
+                <button onclick="recordNightHit(['${selected.id}'], 'หมุนขวด', 'ปากขวดชี้โดน'); Sound.hit(); showToast('🍾 ${escapeHtml(selected.name)} โดน (+1)','pink'); spinBottle();"
+                  class="py-3.5 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-xs">
+                  🔥 บันทึกโดน (+1) & หมุนต่อ
+                </button>
+                <button onclick="spinBottle()" class="py-3.5 rounded-2xl bg-slate-800 text-slate-200 font-bold text-xs">
+                  🔄 หมุนใหม่เลย
+                </button>
+              </div>
+            `}
           </div>
         ` : `
           <button ${b.spinning ? 'disabled' : ''} onclick="spinBottle()"
@@ -2877,6 +2969,177 @@
       `;
     }
 
+    // --- GAME 13: MYSTERY PUNISHMENT BOX (กล่องสุ่มบทลงโทษในวงเหล้า) ---
+    const DEFAULT_PENALTY_BOXES = [
+      { icon: '🥃', title: 'โดน 1 ช็อตเต็มๆ!', desc: 'ยกดื่มไปเลยแบบไม่ต้องคิดเยอะ!', tone: 'orange', isHit: true },
+      { icon: '🔥', title: 'แจ็กพอต! โดนเบิ้ล 2 ช็อต!', desc: 'ดวงมันจะได้! จัดไปเบิ้ล 2 แก้ว/ช็อต!', tone: 'red', isHit: true },
+      { icon: '🎉', title: 'ชนแก้วทั้งวง!', desc: 'ไม่เหงาแน่นอน ทุกคนในวงดื่มพร้อมกัน!', tone: 'gold', isHit: false },
+      { icon: '🛡️', title: 'รอดตัวฟรี!!', desc: 'โชคดีสุดๆ กล่องนี้ไม่มีบทลงโทษ!', tone: 'emerald', isHit: false },
+      { icon: '👑', title: 'โยนให้เพื่อน 1 คน!', desc: 'คุณรอด! แถมสั่งใครในวงดื่มแทนก็ได้ 1 คน!', tone: 'gold', isHit: false },
+      { icon: '👈', title: 'เพื่อนฝั่งซ้ายโดนแทน!', desc: 'หันไปยิ้มหวานให้คนฝั่งซ้ายได้เลย!', tone: 'cyan', isHit: false },
+      { icon: '👉', title: 'เพื่อนฝั่งขวาโดนแทน!', desc: 'หันไปยิ้มหวานให้คนฝั่งขวาได้เลย!', tone: 'cyan', isHit: false },
+      { icon: '🎤', title: 'ร้องเพลง 1 ท่อน!', desc: 'ร้องเพลงให้ทั้งวงฟัง 1 ท่อน (ถ้าเขินยอมดื่ม 1 ช็อต!)', tone: 'pink', isHit: true },
+      { icon: '📱', title: 'โชว์รูปล่าสุดในมือถือ!', desc: 'เปิดรูปสุดท้ายในแกลเลอรีให้วงดู (หรือยอมดื่มแทน!)', tone: 'pink', isHit: true },
+      { icon: '🤡', title: 'พูดลงท้าย "นะจ๊ะ" 3 นาที', desc: 'จนกว่าจะครบ 3 นาที ใครหลุดไม่พูดโดนเพิ่ม 1 ช็อต!', tone: 'purple', isHit: true },
+      { icon: '👀', title: 'จ้องตาคนตรงข้าม 10 วิ', desc: 'ห้ามกระพริบห้ามขำ ใครหลุดก่อนดื่ม!', tone: 'purple', isHit: true },
+      { icon: '🔄', title: 'สลับแก้วกับคนฝั่งขวา!', desc: 'แลกแก้วกันทันทีแล้วชนแก้ว 1 อึก!', tone: 'orange', isHit: true },
+      { icon: '🗣️', title: 'ตอบความจริง 1 ข้อ!', desc: 'ให้คนฝั่งซ้ายถามอะไรก็ได้ 1 ข้อ ไม่ตอบดื่ม!', tone: 'pink', isHit: true },
+      { icon: '💃', title: 'ลุกขึ้นเต้น 5 วินาที!', desc: 'ออกสเต็ปโชว์เพื่อน 5 วิ หรือยอมดื่ม 2 อึก!', tone: 'orange', isHit: true },
+      { icon: '🤝', title: 'ลากเพื่อนโดนด้วย 1 คน!', desc: 'จิ้มเพื่อนรักมาดื่มเป็นเพื่อนกัน 2 คน!', tone: 'orange', isHit: true }
+    ];
+
+    function launchMystery() {
+      resetMysteryBoxes(false);
+      goScreen('mystery');
+    }
+
+    function resetMysteryBoxes(shouldRender = true) {
+      const customItems = (state.customPenalties || []).map(txt => ({
+        icon: '🎯', title: txt, desc: 'บทลงโทษพิเศษที่แก๊งคุณเพิ่มเอง!', tone: 'pink', isHit: true
+      }));
+      const pool = [...customItems, ...DEFAULT_PENALTY_BOXES].sort(() => Math.random() - 0.5);
+      state.mystery = {
+        boxes: Array.from({ length: 9 }, (_, i) => ({
+          id: i,
+          opened: false,
+          item: pool[i % pool.length]
+        })),
+        lastOpened: null,
+        turnIdx: (state.mystery.turnIdx || 0) % Math.max(1, state.players.length)
+      };
+      if (shouldRender) { Sound.open(); render(); }
+    }
+
+    function openMysteryBox(idx) {
+      const m = state.mystery;
+      const box = m.boxes[idx];
+      if (!box || box.opened) return;
+      box.opened = true;
+      m.lastOpened = box.item;
+      if (box.item.tone === 'emerald' || box.item.tone === 'gold') {
+        Sound.party();
+        Confetti.burst(55);
+      } else {
+        Sound.hit();
+        vibrate([90]);
+      }
+      render();
+    }
+
+    function openRandomMysteryBox() {
+      const closed = state.mystery.boxes.filter(b => !b.opened);
+      if (closed.length === 0) {
+        resetMysteryBoxes(true);
+        return;
+      }
+      const pick = closed[Math.floor(Math.random() * closed.length)];
+      openMysteryBox(pick.id);
+    }
+
+    function openCustomPenaltyModal() {
+      Sound.click();
+      const list = state.customPenalties || [];
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-md max-h-[82vh] bg-[#141422] border border-rose-500/40 rounded-t-3xl sm:rounded-3xl p-5 flex flex-col gap-3 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-base font-extrabold text-white">🎁 เพิ่มบทลงโทษเอง</h3>
+                <p class="text-xs text-slate-400">จะถูกสุ่มใส่ลงในกล่องสุ่มรอบถัดไปทันที</p>
+              </div>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+            <form onsubmit="event.preventDefault(); const inp=document.getElementById('custom-pen-inp'); const v=inp.value.trim(); if(!v) return; state.customPenalties.unshift(v); saveData(); resetMysteryBoxes(false); Sound.party(); showToast('เพิ่มบทลงโทษลงกล่องแล้ว!','emerald'); openCustomPenaltyModal();" class="flex gap-2">
+              <input id="custom-pen-inp" type="text" placeholder="เช่น โอนเลี้ยงน้ำแข็ง 1 ถัง / ดื่มเพียว..." maxlength="100"
+                class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-rose-500" />
+              <button type="submit" class="px-4 py-2 rounded-xl bg-rose-500 text-white text-xs font-extrabold">+ เพิ่ม</button>
+            </form>
+            <div class="overflow-y-auto space-y-1.5 flex-1">
+              ${list.length === 0
+                ? '<div class="text-center py-6 text-xs text-slate-500">ยังไม่มีบทลงโทษที่เพิ่มเอง</div>'
+                : list.map((txt, i) => `
+                  <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+                    <span class="text-slate-200 flex-1">${escapeHtml(txt)}</span>
+                    <button onclick="state.customPenalties.splice(${i},1); saveData(); resetMysteryBoxes(false); openCustomPenaltyModal();" class="text-red-400 font-bold px-2">ลบ</button>
+                  </div>
+                `).join('')
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMystery() {
+      const m = state.mystery;
+      const curr = state.players[m.turnIdx % Math.max(1, state.players.length)];
+      const remaining = m.boxes.filter(b => !b.opened).length;
+
+      return `
+        ${renderTopNav('🎁 กล่องสุ่มบทลงโทษ', `
+          <button onclick="openCustomPenaltyModal()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-rose-300">+ เพิ่มบทลงโทษ</button>
+        `)}
+
+        <div class="text-center mb-3">
+          ${state.quickMode ? `
+            <span class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-amber-300">
+              ⚡ จิ้มเลือกเปิดกล่องไหนก็ได้! (เหลือ ${remaining}/9 กล่อง)
+            </span>
+          ` : `
+            <span class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-sm font-bold text-slate-200">
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${curr.color}"></span>
+              ตาของ <strong class="text-rose-400">${escapeHtml(curr.name)}</strong> เลือกเปิด 1 กล่อง!
+            </span>
+          `}
+        </div>
+
+        <!-- Last Opened Result Banner -->
+        ${m.lastOpened ? `
+          <div class="mb-3.5 p-4 rounded-3xl bg-gradient-to-br from-[#24132c] to-[#141224] border-2 border-amber-400/60 text-center space-y-2 shadow-2xl">
+            <div class="text-5xl">${m.lastOpened.icon}</div>
+            <div class="text-xl font-black text-amber-300">${escapeHtml(m.lastOpened.title)}</div>
+            <div class="text-xs text-slate-200">${escapeHtml(m.lastOpened.desc)}</div>
+            ${!state.quickMode && m.lastOpened.isHit ? `
+              <button onclick="recordNightHit(['${curr.id}'], 'กล่องสุ่ม', '${escapeHtml(m.lastOpened.title)}'); Sound.hit(); showToast('🎁 ${escapeHtml(curr.name)} โดน (+1)','pink'); state.mystery.turnIdx=(state.mystery.turnIdx+1)%state.players.length; state.mystery.lastOpened=null; render();"
+                class="mt-1 px-5 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-pink-600 text-white text-xs font-black">
+                🔥 บันทึก ${escapeHtml(curr.name)} โดน (+1) & คนถัดไป
+              </button>
+            ` : !state.quickMode ? `
+              <button onclick="state.mystery.turnIdx=(state.mystery.turnIdx+1)%state.players.length; state.mystery.lastOpened=null; Sound.click(); render();"
+                class="mt-1 px-5 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold">
+                ไปคนถัดไป →
+              </button>
+            ` : ''}
+          </div>
+        ` : ''}
+
+        <!-- 3x3 Mystery Boxes Grid -->
+        <div class="grid grid-cols-3 gap-2.5 mb-4">
+          ${m.boxes.map((b, i) => `
+            <button ${b.opened ? 'disabled' : ''} onclick="openMysteryBox(${i})"
+              class="aspect-square rounded-3xl border-2 flex flex-col items-center justify-center p-2 text-center transition-all duration-200 ${b.opened ? 'bg-slate-900/70 border-slate-800 opacity-70' : 'bg-gradient-to-br from-rose-500/30 via-orange-500/25 to-amber-500/25 border-amber-400/60 shadow-lg active:scale-90 hover:scale-[1.03]'}">
+              ${b.opened ? `
+                <span class="text-2xl mb-1">${b.item.icon}</span>
+                <span class="text-[10px] font-bold text-slate-300 leading-tight line-clamp-2">${escapeHtml(b.item.title)}</span>
+              ` : `
+                <span class="text-4xl mb-1">🎁</span>
+                <span class="text-xs font-black text-amber-300">กล่อง ${i + 1}</span>
+              `}
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="openRandomMysteryBox()" class="py-3.5 rounded-2xl bg-gradient-to-r from-rose-500 to-amber-500 text-white font-black text-sm shadow-lg active:scale-95">
+            ${remaining > 0 ? '🎲 สุ่มเปิดให้เลย!' : '🔄 สุ่มกล่องใหม่ 9 ใบ'}
+          </button>
+          <button onclick="resetMysteryBoxes(true)" class="py-3.5 rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 font-bold text-sm">
+            🔄 รีเซ็ตกล่องใหม่
+          </button>
+        </div>
+      `;
+    }
+
     function render(animateFlip = false) {
       const app = document.getElementById('app');
       if (state.screen === 'hub') app.innerHTML = renderHub();
@@ -2892,6 +3155,7 @@
       else if (state.screen === 'monopoly') app.innerHTML = renderMonopoly();
       else if (state.screen === 'bottle') app.innerHTML = renderBottle();
       else if (state.screen === 'chayen') app.innerHTML = renderChayen();
+      else if (state.screen === 'mystery') app.innerHTML = renderMystery();
       else if (state.screen === 'leaderboard') app.innerHTML = renderLeaderboard();
     }
 
