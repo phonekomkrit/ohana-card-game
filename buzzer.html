@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>เกมทายคำจากภาพ — กระดิ่งแย่งตอบ Real-Time</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@500;700;900&family=Noto+Sans+Thai:wght@400;600;700;900&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'Noto Sans Thai', 'Kanit', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 20% 10%, #24123b 0%, #0d0d18 48%, #06060b 100%);
+      color: #f8fafc;
+      min-height: 100vh;
+      margin: 0;
+      overflow-x: hidden;
+    }
+    .text-gradient {
+      background: linear-gradient(135deg, #ffd000 0%, #ff5f1f 50%, #ff2a85 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .glow-gold { box-shadow: 0 0 30px rgba(255, 208, 0, 0.45); }
+    .glow-red { box-shadow: 0 0 40px rgba(239, 68, 68, 0.6), inset 0 0 24px rgba(255, 255, 255, 0.25); }
+    .glow-green { box-shadow: 0 0 32px rgba(16, 185, 129, 0.45); }
+
+    @keyframes buzz-pop {
+      0% { transform: scale(0.85); opacity: 0; }
+      60% { transform: scale(1.04); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .animate-buzz-pop { animation: buzz-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
+    .buzzer-btn {
+      width: 220px;
+      height: 220px;
+      border-radius: 9999px;
+      transition: transform 0.08s ease, box-shadow 0.15s ease;
+      user-select: none;
+    }
+    .buzzer-btn:active:not(:disabled) {
+      transform: scale(0.92);
+    }
+
+    #confetti-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 100;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="antialiased selection:bg-orange-500 selection:text-white">
+  <canvas id="confetti-canvas"></canvas>
+  <div id="app" class="max-w-4xl mx-auto min-h-screen flex flex-col px-3.5 py-4 pb-10 relative z-10"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col gap-2 items-center w-full max-w-sm px-4"></div>
+
+  <script>
+    // =========================================================
+    // 1. PUZZLE DECK (10 READY-TO-PLAY IMAGES + CUSTOM UPLOAD)
+    // =========================================================
+    const INLINE_IMAGES = window.__INLINE_IMAGES__ || null;
+    function imgSrc(key) {
+      if (INLINE_IMAGES && INLINE_IMAGES[key]) return INLINE_IMAGES[key];
+      return `./images/${key}.jpg`;
+    }
+
+    const DEFAULT_QUESTIONS = [
+      { id: 'q1', img: imgSrc('q1'), answer: 'ตอกเสาเข็ม', hint: 'ค้อนตอก + เสา + ลายเพ้นท์บนเสา', category: 'งานก่อสร้าง' },
+      { id: 'q2', img: imgSrc('q2'), answer: 'เครื่องปั่นไฟ', hint: 'เครื่องปั่นน้ำผลไม้กำลังปั่นอะไรอยู่?', category: 'งานก่อสร้าง' },
+      { id: 'q3', img: imgSrc('q3'), answer: 'สว่าน', hint: 'สระ (ว่ายน้ำ) + หว่าน (เมล็ด)', category: 'งานก่อสร้าง' },
+      { id: 'q4', img: imgSrc('q4'), answer: 'คอนกรีต', hint: 'คำผวน! (ขีด + กลอน → ผวนดู!)', category: 'คำผวนก่อสร้าง' },
+      { id: 'q5', img: imgSrc('q5'), answer: 'ตลับเมตร', hint: 'คุณตา + หลับ + ไม้ที (เมตร)', category: 'งานก่อสร้าง' },
+      { id: 'q6', img: imgSrc('q6'), answer: 'ลวดอัดแรง', hint: 'นายลวด กำลัง อัด นายแรง!', category: 'งานก่อสร้าง' },
+      { id: 'q7', img: imgSrc('q7'), answer: 'ตะแกรงกรงไก่', hint: 'คุณตาทำแกง + ไก่อยู่ในกรง', category: 'งานก่อสร้าง' },
+      { id: 'q8', img: imgSrc('q8'), answer: 'เสาเอ็นทับหลัง', hint: 'เสา + ม้วนเอ็น วางอยู่บนหลัง!', category: 'งานก่อสร้าง' },
+      { id: 'q9', img: imgSrc('q9'), answer: 'เสือร้องไห้', hint: 'เมนูอาหารอีสานยอดฮิต!', category: 'โบนัสอุ่นเครื่อง' },
+      { id: 'q10', img: imgSrc('q10'), answer: 'ชานมไข่มุก', hint: 'ชา + นม + ไข่ + มุก', category: 'โบนัสอุ่นเครื่อง' }
+    ];
+
+    const AVATAR_COLORS = ['#ff5f1f', '#ff2a85', '#00e5ff', '#ffd000', '#a855f7', '#10b981', '#f43f5e', '#3b82f6'];
+
+    // =========================================================
+    // 2. SOUND & CONFETTI ENGINE
+    // =========================================================
+    const Sound = {
+      ctx: null,
+      enabled: true,
+      init() {
+        if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+          this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      },
+      tone(freq, type, dur, vol = 0.16, delay = 0) {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, this.ctx.currentTime + delay);
+          g.gain.setValueAtTime(vol, this.ctx.currentTime + delay);
+          g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + delay + dur);
+          osc.connect(g); g.connect(this.ctx.destination);
+          osc.start(this.ctx.currentTime + delay);
+          osc.stop(this.ctx.currentTime + delay + dur);
+        } catch (e) {}
+      },
+      bell() {
+        // Bright game-show buzzer bell DING-DING!
+        this.tone(1046, 'sine', 0.45, 0.25, 0);
+        this.tone(2093, 'triangle', 0.35, 0.14, 0);
+        this.tone(1318, 'sine', 0.5, 0.22, 0.09);
+      },
+      correct() {
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 'triangle', 0.18, 0.18, i * 0.07));
+      },
+      wrong() {
+        this.tone(220, 'sawtooth', 0.18, 0.18, 0);
+        this.tone(155, 'sawtooth', 0.28, 0.18, 0.14);
+      },
+      open() {
+        this.tone(440, 'triangle', 0.08, 0.12, 0);
+        this.tone(660, 'sine', 0.14, 0.14, 0.06);
+      },
+      click() { this.tone(640, 'sine', 0.04, 0.08, 0); }
+    };
+
+    function vibrate(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+
+    const Confetti = {
+      particles: [], running: false,
+      burst(count = 70) {
+        const c = document.getElementById('confetti-canvas');
+        if (!c) return;
+        const ctx = c.getContext('2d');
+        c.width = window.innerWidth; c.height = window.innerHeight;
+        const colors = ['#ffd000', '#ff5f1f', '#ff2a85', '#00e5ff', '#10b981', '#a855f7'];
+        for (let i = 0; i < count; i++) {
+          this.particles.push({
+            x: c.width / 2 + (Math.random() - 0.5) * 200,
+            y: c.height * 0.38,
+            vx: (Math.random() - 0.5) * 15,
+            vy: -Math.random() * 14 - 4,
+            size: Math.random() * 8 + 4,
+            color: colors[Math.floor(Math.random() * colors.length)],
+            rot: Math.random() * 360,
+            vrot: (Math.random() - 0.5) * 14,
+            life: 1
+          });
+        }
+        if (!this.running) {
+          this.running = true;
+          const loop = () => {
+            ctx.clearRect(0, 0, c.width, c.height);
+            this.particles = this.particles.filter(p => p.life > 0.02);
+            this.particles.forEach(p => {
+              p.x += p.vx; p.y += p.vy; p.vy += 0.36; p.rot += p.vrot; p.life -= 0.014;
+              ctx.save(); ctx.globalAlpha = Math.max(0, p.life);
+              ctx.translate(p.x, p.y); ctx.rotate((p.rot * Math.PI) / 180);
+              ctx.fillStyle = p.color; ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.65);
+              ctx.restore();
+            });
+            if (this.particles.length > 0) requestAnimationFrame(loop);
+            else { this.running = false; ctx.clearRect(0, 0, c.width, c.height); }
+          };
+          requestAnimationFrame(loop);
+        }
+      }
+    };
+
+    // =========================================================
+    // 3. APP STATE
+    // =========================================================
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomFromUrl = (urlParams.get('room') || '').trim().toUpperCase();
+
+    const state = {
+      mode: roomFromUrl ? 'player' : 'landing', // 'landing' | 'host' | 'player'
+      isDemo: false,
+
+      // Host state
+      roomCode: '',
+      peerReady: false,
+      peerError: '',
+      peer: null,
+      conns: {}, // playerId -> DataConnection
+      players: [], // { id, name, color, score, lockedThisQ }
+      questions: [...DEFAULT_QUESTIONS],
+      qIdx: 0,
+      phase: 'lobby', // 'lobby' | 'hidden' | 'open' | 'buzzed' | 'revealed' | 'finished'
+      showHint: false,
+      buzzedPlayerId: null,
+      buzzedTimeMs: 0,
+      questionOpenedAt: 0,
+
+      // Player state
+      joinCodeInput: roomFromUrl || '',
+      playerNameInput: '',
+      playerId: 'pl_' + Math.random().toString(36).slice(2, 8),
+      playerConnected: false,
+      playerConn: null,
+      playerStatus: 'waiting', // 'waiting' | 'open' | 'winner' | 'locked' | 'wrong' | 'revealed' | 'finished'
+      playerBannerText: 'รอพิธีกรเปิดภาพ...',
+      playerScore: 0,
+      playerBuzzedName: '',
+      playerRevealAnswer: ''
+    };
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function showToast(msg, tone = 'orange') {
+      const root = document.getElementById('toast-root');
+      const el = document.createElement('div');
+      const map = {
+        orange: 'bg-orange-500/95 text-white border-orange-300/50',
+        emerald: 'bg-emerald-600/95 text-white border-emerald-300/50',
+        pink: 'bg-pink-600/95 text-white border-pink-300/50',
+        gold: 'bg-amber-400/95 text-slate-950 border-amber-200'
+      };
+      el.className = `px-4 py-2.5 rounded-2xl border shadow-xl text-xs font-extrabold ${map[tone] || map.orange}`;
+      el.textContent = msg;
+      root.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 2200);
+    }
+
+    function getJoinUrl() {
+      const base = window.location.href.split('?')[0];
+      return `${base}?room=${encodeURIComponent(state.roomCode)}`;
+    }
+
+    function copyJoinLink() {
+      const url = getJoinUrl();
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(url).then(() => showToast('คัดลอกลิงก์เข้าห้องแล้ว! ส่งเข้ากลุ่มได้เลย', 'emerald'))
+          .catch(() => showToast('คัดลอกลิงก์: ' + url, 'gold'));
+      } else {
+        showToast('ลิงก์ห้อง: ' + url, 'gold');
+      }
+    }
+
+    // =========================================================
+    // 4. HOST PEERJS / DEMO ENGINE
+    // =========================================================
+    function startHost(demoMode = false) {
+      cleanupPeer();
+      state.mode = 'host';
+      state.isDemo = demoMode;
+      state.roomCode = 'WG' + Math.floor(1000 + Math.random() * 9000);
+      state.players = demoMode ? [
+        { id: 'd1', name: 'ทีม A (อาร์ม)', color: AVATAR_COLORS[0], score: 0, lockedThisQ: false },
+        { id: 'd2', name: 'ทีม B (บิ๊ก)', color: AVATAR_COLORS[1], score: 0, lockedThisQ: false },
+        { id: 'd3', name: 'ทีม C (อู๊ด)', color: AVATAR_COLORS[2], score: 0, lockedThisQ: false },
+        { id: 'd4', name: 'ทีม D (ป้อง)', color: AVATAR_COLORS[3], score: 0, lockedThisQ: false }
+      ] : [];
+      state.qIdx = 0;
+      state.phase = demoMode ? 'hidden' : 'lobby';
+      state.showHint = false;
+      state.buzzedPlayerId = null;
+      state.peerReady = false;
+      state.peerError = '';
+      Sound.click();
+      render();
+
+      if (demoMode) return;
+
+      if (typeof Peer === 'undefined') {
+        state.peerError = 'โหมดออนไลน์ต้องเปิดผ่านลิงก์เว็บ (เช่น GitHub Pages) — คุณสามารถกด "โหมดทดลองเล่น (Demo)" เพื่อทดสอบในหน้านี้ได้ทันทีครับ';
+        render();
+        return;
+      }
+
+      const peerId = 'ohana-wg-' + state.roomCode.toLowerCase();
+      const peer = new Peer(peerId);
+      state.peer = peer;
+
+      peer.on('open', () => {
+        state.peerReady = true;
+        render();
+      });
+
+      peer.on('error', (err) => {
+        state.peerError = 'เชื่อมต่อห้องออนไลน์ไม่ได้ (' + (err.type || 'network') + ') ลองสร้างห้องใหม่ หรือใช้โหมด Demo แทนได้ครับ';
+        render();
+      });
+
+      peer.on('connection', (conn) => {
+        conn.on('data', (data) => handleHostMessage(conn, data));
+        conn.on('close', () => {
+          // Keep player score in list even if briefly disconnected
+        });
+      });
+    }
+
+    function handleHostMessage(conn, msg) {
+      if (!msg || !msg.type) return;
+      if (msg.type === 'JOIN') {
+        const name = (msg.name || 'ผู้เล่น').trim().slice(0, 20);
+        const pid = msg.playerId || conn.peer;
+        state.conns[pid] = conn;
+        let existing = state.players.find(p => p.id === pid);
+        if (!existing) {
+          existing = {
+            id: pid, name,
+            color: AVATAR_COLORS[state.players.length % AVATAR_COLORS.length],
+            score: 0, lockedThisQ: false
+          };
+          state.players.push(existing);
+          Sound.open();
+          showToast(`🎉 ${name} เข้าห้องแล้ว!`, 'emerald');
+        } else {
+          existing.name = name;
+        }
+        broadcastStateToPlayers();
+        render();
+      } else if (msg.type === 'BUZZ') {
+        hostReceiveBuzz(msg.playerId);
+      }
+    }
+
+    function hostReceiveBuzz(playerId) {
+      if (state.phase !== 'open') return; // Already buzzed or not open!
+      const p = state.players.find(x => x.id === playerId);
+      if (!p || p.lockedThisQ) return;
+
+      state.phase = 'buzzed';
+      state.buzzedPlayerId = p.id;
+      state.buzzedTimeMs = Math.max(0, Date.now() - state.questionOpenedAt);
+      Sound.bell();
+      vibrate([100, 50, 120]);
+      broadcastStateToPlayers();
+      render();
+    }
+
+    function broadcastStateToPlayers() {
+      const q = state.questions[state.qIdx];
+      const buzzedPlayer = state.players.find(p => p.id === state.buzzedPlayerId);
+      Object.entries(state.conns).forEach(([pid, conn]) => {
+        if (!conn || !conn.open) return;
+        const p = state.players.find(x => x.id === pid);
+        let status = 'waiting';
+        if (state.phase === 'finished') status = 'finished';
+        else if (state.phase === 'revealed') status = 'revealed';
+        else if (state.phase === 'open') status = p?.lockedThisQ ? 'wrong' : 'open';
+        else if (state.phase === 'buzzed') status = (pid === state.buzzedPlayerId) ? 'winner' : 'locked';
+
+        conn.send({
+          type: 'STATE',
+          status,
+          score: p?.score || 0,
+          qNum: state.qIdx + 1,
+          qTotal: state.questions.length,
+          buzzedName: buzzedPlayer?.name || '',
+          answer: state.phase === 'revealed' && q ? q.answer : ''
+        });
+      });
+    }
+
+    // Host Game Controls
+    function hostStartGame() {
+      state.qIdx = 0;
+      state.phase = 'hidden';
+      state.showHint = false;
+      state.buzzedPlayerId = null;
+      state.players.forEach(p => { p.lockedThisQ = false; });
+      Sound.open();
+      broadcastStateToPlayers();
+      render();
+    }
+
+    function hostOpenImage() {
+      state.phase = 'open';
+      state.buzzedPlayerId = null;
+      state.questionOpenedAt = Date.now();
+      state.players.forEach(p => { p.lockedThisQ = false; });
+      Sound.open();
+      broadcastStateToPlayers();
+      render();
+    }
+
+    function hostMarkCorrect() {
+      const p = state.players.find(x => x.id === state.buzzedPlayerId);
+      if (p) {
+        p.score += 1;
+        showToast(`✅ ${p.name} ตอบถูก! +1 คะแนน`, 'emerald');
+      }
+      state.phase = 'revealed';
+      Sound.correct();
+      Confetti.burst(75);
+      broadcastStateToPlayers();
+      render();
+    }
+
+    function hostMarkWrong() {
+      const p = state.players.find(x => x.id === state.buzzedPlayerId);
+      if (p) {
+        p.lockedThisQ = true;
+        showToast(`❌ ${p.name} ตอบผิด! ปลดล็อกกระดิ่งให้คนอื่นกดต่อ`, 'pink');
+      }
+      state.buzzedPlayerId = null;
+      state.phase = 'open';
+      Sound.wrong();
+      broadcastStateToPlayers();
+      render();
+    }
+
+    function hostRevealAnswer() {
+      state.phase = 'revealed';
+      state.buzzedPlayerId = null;
+      Sound.correct();
+      broadcastStateToPlayers();
+      render();
+    }
+
+    function hostNextImage() {
+      if (state.qIdx < state.questions.length - 1) {
+        state.qIdx += 1;
+        state.phase = 'open'; // Immediately open next image & unlock buzzers!
+        state.showHint = false;
+        state.buzzedPlayerId = null;
+        state.questionOpenedAt = Date.now();
+        state.players.forEach(p => { p.lockedThisQ = false; });
+        Sound.open();
+        broadcastStateToPlayers();
+        render();
+      } else {
+        state.phase = 'finished';
+        Sound.correct();
+        Confetti.burst(100);
+        broadcastStateToPlayers();
+        render();
+      }
+    }
+
+    // =========================================================
+    // 5. PLAYER PEERJS ENGINE
+    // =========================================================
+    function playerJoinRoom() {
+      const code = (state.joinCodeInput || '').trim().toUpperCase();
+      const name = (state.playerNameInput || '').trim();
+      if (!code || !name) return showToast('กรุณาใส่รหัสห้องและชื่อของคุณครับ', 'pink');
+      if (typeof Peer === 'undefined') {
+        return showToast('โหมดออนไลน์ต้องเปิดผ่านลิงก์เว็บ (เช่น GitHub Pages) ครับ', 'pink');
+      }
+      cleanupPeer();
+      Sound.click();
+      state.playerStatus = 'waiting';
+      state.playerBannerText = 'กำลังเชื่อมต่อเข้าห้อง ' + code + '...';
+      render();
+
+      const peer = new Peer();
+      state.peer = peer;
+      peer.on('open', () => {
+        const hostId = 'ohana-wg-' + code.toLowerCase();
+        const conn = peer.connect(hostId, { reliable: true });
+        state.playerConn = conn;
+
+        conn.on('open', () => {
+          state.playerConnected = true;
+          state.playerBannerText = 'เข้าห้องสำเร็จ! รอพิธีกรเปิดภาพ...';
+          conn.send({ type: 'JOIN', playerId: state.playerId, name });
+          Sound.open();
+          render();
+        });
+
+        conn.on('data', (msg) => {
+          if (msg.type === 'STATE') {
+            const prevStatus = state.playerStatus;
+            state.playerStatus = msg.status;
+            state.playerScore = msg.score || 0;
+            state.playerBuzzedName = msg.buzzedName || '';
+            state.playerRevealAnswer = msg.answer || '';
+            if (msg.status === 'winner' && prevStatus !== 'winner') { Sound.bell(); vibrate([120, 60, 150]); }
+            else if (msg.status === 'open' && prevStatus !== 'open') { Sound.open(); vibrate([40]); }
+            render();
+          }
+        });
+
+        conn.on('close', () => {
+          state.playerConnected = false;
+          showToast('หลุดการเชื่อมต่อจากห้อง', 'pink');
+          render();
+        });
+      });
+
+      peer.on('error', () => {
+        showToast('ไม่พบห้อง ' + code + ' กรุณาตรวจสอบรหัสห้องครับ', 'pink');
+        state.playerConnected = false;
+        render();
+      });
+    }
+
+    function playerPressBuzzer() {
+      if (!state.playerConnected || !state.playerConn || state.playerStatus !== 'open') return;
+      Sound.bell();
+      vibrate([90]);
+      state.playerConn.send({ type: 'BUZZ', playerId: state.playerId });
+    }
+
+    function cleanupPeer() {
+      try { if (state.peer) state.peer.destroy(); } catch (e) {}
+      state.peer = null;
+      state.conns = {};
+      state.playerConn = null;
+      state.playerConnected = false;
+    }
+
+    // =========================================================
+    // 6. CUSTOM QUESTION MODAL (Add Extra Images Anytime!)
+    // =========================================================
+    function closeModal() { document.getElementById('modal-root').innerHTML = ''; }
+
+    function openQrModal() {
+      Sound.click();
+      const joinUrl = getJoinUrl();
+      const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(joinUrl)}`;
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-sm bg-[#141424] border-2 border-amber-400/60 rounded-3xl p-6 text-center space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-extrabold text-amber-300">📱 สแกนเพื่อเข้ามากดกระดิ่ง</span>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+            <div class="text-3xl font-black font-mono text-white tracking-widest">${state.roomCode}</div>
+            <div class="inline-block p-3.5 rounded-2xl bg-white shadow-xl">
+              <img src="${qrSrc}" alt="QR Code" class="w-56 h-56 rounded-lg" />
+            </div>
+            <button onclick="copyJoinLink()" class="w-full py-3 rounded-2xl bg-cyan-500 text-slate-950 font-black text-sm">🔗 คัดลอกลิงก์เข้าห้อง</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddQuestionModal() {
+      Sound.click();
+      document.getElementById('modal-root').innerHTML = `
+        <div class="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeModal()">
+          <div class="w-full max-w-md bg-[#141422] border border-slate-700 rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-extrabold text-white">➕ เพิ่มภาพทายคำเอง</h3>
+              <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 font-bold">✕</button>
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-300 block mb-1">1. เลือกไฟล์ภาพ (.jpg / .png)</label>
+              <input id="add-q-file" type="file" accept="image/*" class="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:bg-orange-500 file:text-white file:font-bold" />
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-300 block mb-1">2. เฉลยคำตอบ</label>
+              <input id="add-q-ans" type="text" placeholder="เช่น โกดัง" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-300 block mb-1">3. คำใบ้ (ไม่บังคับ)</label>
+              <input id="add-q-hint" type="text" placeholder="เช่น โกลฟุตบอล + เสียงดัง" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+            </div>
+            <button onclick="submitNewQuestion()" class="w-full py-3 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-sm">เพิ่มเข้าชุดคำถาม</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function submitNewQuestion() {
+      const fileInp = document.getElementById('add-q-file');
+      const ans = (document.getElementById('add-q-ans')?.value || '').trim();
+      const hint = (document.getElementById('add-q-hint')?.value || '').trim();
+      if (!fileInp.files?.[0] || !ans) return showToast('กรุณาเลือกรูปและพิมพ์เฉลยครับ', 'pink');
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        state.questions.push({
+          id: 'custom_' + Date.now(),
+          img: reader.result,
+          answer: ans,
+          hint: hint || 'ไม่มีคำใบ้',
+          category: 'ภาพเพิ่มเอง'
+        });
+        Sound.correct();
+        showToast(`เพิ่มภาพ "${ans}" เรียบร้อย! (รวม ${state.questions.length} ข้อ)`, 'emerald');
+        closeModal();
+        render();
+      };
+      reader.readAsDataURL(fileInp.files[0]);
+    }
+
+    // =========================================================
+    // 7. RENDERERS
+    // =========================================================
+    function renderLanding() {
+      return `
+        <div class="my-auto py-6 space-y-6 text-center max-w-md mx-auto w-full">
+          <div>
+            <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-500/40 text-orange-300 text-xs font-extrabold mb-3">
+              🔔 REAL-TIME BUZZER WORD GUESS
+            </div>
+            <h1 class="text-4xl font-black text-gradient leading-tight">เกมทายคำจากภาพ</h1>
+            <p class="text-xs text-slate-400 mt-1.5">เปิดภาพบนจอใหญ่ • แชร์ลิงก์ให้เพื่อนกดกระดิ่งแย่งตอบแบบ Real-Time!</p>
+          </div>
+
+          <div class="space-y-3">
+            <button onclick="startHost(false)"
+              class="w-full p-5 rounded-3xl bg-gradient-to-r from-orange-500 via-pink-600 to-amber-500 text-white text-left shadow-2xl active:scale-[0.98] transition flex items-center gap-4">
+              <span class="text-4xl">🖥️</span>
+              <div>
+                <div class="text-lg font-black">สร้างห้องพิธีกร (Host / จอใหญ่)</div>
+                <div class="text-xs text-white/85">สร้างลิงก์ & QR Code ให้เพื่อนสแกนเข้ามากดกระดิ่ง (${state.questions.length} ภาพพร้อมเล่น)</div>
+              </div>
+            </button>
+
+            <button onclick="state.mode='player'; Sound.click(); render();"
+              class="w-full p-5 rounded-3xl bg-[#161428] border-2 border-cyan-500/50 text-white text-left shadow-xl active:scale-[0.98] transition flex items-center gap-4">
+              <span class="text-4xl">🔔</span>
+              <div>
+                <div class="text-lg font-black text-cyan-300">เข้าห้องเป็นผู้เล่น (ปุ่มกระดิ่ง)</div>
+                <div class="text-xs text-slate-400">กรอกรหัสห้องเพื่อใช้มือถือเป็นปุ่มกดกระดิ่งแย่งตอบ</div>
+              </div>
+            </button>
+
+            <button onclick="startHost(true)"
+              class="w-full p-4 rounded-2xl bg-slate-900/90 border border-slate-700 text-slate-200 text-left active:scale-[0.98] transition flex items-center gap-3.5">
+              <span class="text-2xl">🧪</span>
+              <div>
+                <div class="text-sm font-extrabold text-amber-300">โหมดทดลองเล่น / เล่นจอเดียว (Offline Demo)</div>
+                <div class="text-xs text-slate-400">ลองเปิดภาพทั้ง 10 ข้อ + จำลองปุ่มกระดิ่ง 4 ทีมได้ทันทีโดยไม่ต้องต่อเน็ต</div>
+              </div>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHost() {
+      const q = state.questions[state.qIdx];
+      const buzzedPlayer = state.players.find(p => p.id === state.buzzedPlayerId);
+      const sortedPlayers = [...state.players].sort((a, b) => b.score - a.score);
+
+      const header = `
+        <header class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-800">
+          <div class="flex items-center gap-2">
+            <button onclick="cleanupPeer(); state.mode='landing'; render();" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-300">← ออก</button>
+            <span class="text-sm font-black text-gradient">🔔 ทายคำจากภาพ</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-slate-800 text-xs font-bold text-amber-300">
+              ${state.isDemo ? '🧪 DEMO' : 'ห้อง: ' + state.roomCode}
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            ${!state.isDemo ? `<button onclick="openQrModal()" class="px-3 py-1.5 rounded-xl bg-amber-400/20 border border-amber-400/45 text-amber-200 text-xs font-extrabold">📱 QR เข้าห้อง</button>` : ''}
+            ${!state.isDemo ? `<button onclick="copyJoinLink()" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-extrabold">🔗 คัดลอกลิงก์</button>` : ''}
+            <button onclick="openAddQuestionModal()" class="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-orange-300">+ เพิ่มภาพ</button>
+            <button onclick="Sound.enabled=!Sound.enabled; render();" class="w-8 h-8 rounded-xl bg-slate-800 text-xs flex items-center justify-center">${Sound.enabled ? '🔊' : '🔇'}</button>
+          </div>
+        </header>
+      `;
+
+      // LOBBY PHASE (Online QR & Join Link)
+      if (state.phase === 'lobby') {
+        const joinUrl = getJoinUrl();
+        const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(joinUrl)}`;
+        return `
+          ${header}
+          <div class="grid md:grid-cols-2 gap-4 items-start">
+            <div class="p-5 rounded-3xl bg-[#141424] border border-cyan-500/40 text-center space-y-3.5">
+              <div class="text-xs font-extrabold text-cyan-300 tracking-widest">สแกน QR หรือส่งลิงก์ให้ผู้เล่นเข้าห้อง</div>
+              <div class="text-4xl font-black font-mono tracking-wider text-amber-300">${state.roomCode}</div>
+              ${state.peerError ? `
+                <div class="p-3 rounded-2xl bg-pink-500/15 border border-pink-500/40 text-xs text-pink-200 leading-relaxed">
+                  ${escapeHtml(state.peerError)}
+                </div>
+                <button onclick="startHost(true)" class="w-full py-3 rounded-2xl bg-amber-400 text-slate-950 font-black text-sm">🧪 สลับไปโหมดทดลองเล่น (Demo) เลย</button>
+              ` : `
+                <div class="inline-block p-3 rounded-2xl bg-white shadow-xl">
+                  <img src="${qrSrc}" alt="QR Code" class="w-44 h-44 rounded-lg" />
+                </div>
+                <div class="text-xs font-bold ${state.peerReady ? 'text-emerald-400' : 'text-amber-300'}">
+                  ${state.peerReady ? '🟢 ห้องออนไลน์พร้อมรับผู้เล่นแล้ว!' : '⏳ กำลังเปิดห้องออนไลน์...'}
+                </div>
+                <button onclick="copyJoinLink()" class="w-full py-3 rounded-2xl bg-cyan-500 text-slate-950 font-black text-sm">🔗 คัดลอกลิงก์ส่งเข้า LINE</button>
+              `}
+            </div>
+
+            <div class="p-5 rounded-3xl bg-[#141424] border border-slate-800 space-y-4">
+              <div class="flex items-center justify-between">
+                <h2 class="text-sm font-extrabold text-white">👥 ผู้เล่นในห้อง (${state.players.length} คน)</h2>
+                <span class="text-xs text-slate-400">${state.questions.length} ภาพพร้อมเล่น</span>
+              </div>
+              <div class="flex flex-wrap gap-2 min-h-[110px] content-start">
+                ${state.players.length === 0
+                  ? '<div class="w-full text-center py-8 text-xs text-slate-500 border border-dashed border-slate-800 rounded-2xl">รอผู้เล่นสแกน QR / กดลิงก์เข้ามา...</div>'
+                  : state.players.map(p => `
+                    <div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold">
+                      <span class="w-3 h-3 rounded-full" style="background:${p.color}"></span>
+                      ${escapeHtml(p.name)}
+                    </div>
+                  `).join('')
+                }
+              </div>
+              <button onclick="hostStartGame()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-base shadow-xl">
+                🎬 เริ่มเกมเลย! (ข้อ 1 / ${state.questions.length})
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      // FINISHED PHASE (Podium)
+      if (state.phase === 'finished') {
+        const winner = sortedPlayers[0];
+        return `
+          ${header}
+          <div class="p-6 rounded-3xl bg-[#141424] border-2 border-amber-400/50 text-center space-y-5 max-w-lg mx-auto w-full">
+            <div class="text-6xl">🏆</div>
+            <div>
+              <div class="text-xs font-extrabold text-amber-300">แชมป์เกมทายคำจากภาพ!</div>
+              <h2 class="text-3xl font-black text-white mt-1">${escapeHtml(winner?.name || 'จบเกมแล้ว!')}</h2>
+              ${winner ? `<div class="text-sm font-bold text-orange-400 mt-1">ทำได้ ${winner.score} คะแนน</div>` : ''}
+            </div>
+            <div class="space-y-2 text-left">
+              ${sortedPlayers.map((p, i) => `
+                <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-900 border border-slate-800 text-sm">
+                  <div class="flex items-center gap-2.5">
+                    <span class="font-black ${i===0?'text-amber-400':'text-slate-500'} w-5">#${i+1}</span>
+                    <span class="w-3.5 h-3.5 rounded-full" style="background:${p.color}"></span>
+                    <span class="font-bold text-white">${escapeHtml(p.name)}</span>
+                  </div>
+                  <span class="font-black text-amber-300">${p.score} คะแนน</span>
+                </div>
+              `).join('')}
+            </div>
+            <button onclick="state.players.forEach(p=>p.score=0); hostStartGame();" class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white font-black text-base">🔄 เล่นใหม่อีกรอบ</button>
+          </div>
+        `;
+      }
+
+      // GAMEPLAY STAGE (hidden / open / buzzed / revealed)
+      return `
+        ${header}
+
+        <!-- Live Score Strip -->
+        <div class="flex gap-2 overflow-x-auto no-scrollbar pb-2 mb-2">
+          ${sortedPlayers.map(p => `
+            <div class="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-2xl border text-xs ${p.id === state.buzzedPlayerId ? 'bg-amber-400/25 border-amber-400 glow-gold' : p.lockedThisQ ? 'bg-slate-950 border-slate-800 opacity-45' : 'bg-slate-900 border-slate-800'}">
+              <span class="w-3 h-3 rounded-full" style="background:${p.color}"></span>
+              <span class="font-extrabold text-white">${escapeHtml(p.name)}</span>
+              <span class="px-1.5 py-0.5 rounded-md bg-slate-800 text-amber-300 font-black">${p.score}</span>
+            </div>
+          `).join('')}
+        </div>
+
+        <!-- Question Progress & Category -->
+        <div class="flex items-center justify-between text-xs mb-2">
+          <span class="font-extrabold text-slate-300">ข้อที่ <strong class="text-orange-400 text-sm">${state.qIdx + 1}</strong> / ${state.questions.length}</span>
+          <span class="px-2.5 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/40 text-purple-200 font-bold">หมวด: ${escapeHtml(q.category)}</span>
+        </div>
+
+        <!-- Main 16:9 Image Stage -->
+        <div class="relative w-full aspect-video rounded-3xl overflow-hidden bg-slate-950 border-2 ${state.phase==='buzzed' ? 'border-amber-400 glow-gold' : state.phase==='revealed' ? 'border-emerald-400 glow-green' : 'border-slate-700'} shadow-2xl mb-3">
+          ${state.phase === 'hidden' ? `
+            <div class="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#1b1230] to-[#0f0f1a] p-6 text-center space-y-4">
+              <div class="text-5xl">🖼️</div>
+              <div class="text-xl font-black text-white">พร้อมสำหรับภาพข้อที่ ${state.qIdx + 1} หรือยัง?</div>
+              <button onclick="hostOpenImage()" class="px-8 py-4 rounded-2xl bg-gradient-to-r from-orange-500 to-pink-600 text-white text-base font-black shadow-xl active:scale-95">
+                👁️ เปิดภาพ & ปลดล็อกกระดิ่ง!
+              </button>
+            </div>
+          ` : `
+            <img src="${q.img}" alt="Puzzle" class="w-full h-full object-cover" />
+
+            <!-- BUZZED OVERLAY BANNER -->
+            ${state.phase === 'buzzed' && buzzedPlayer ? `
+              <div class="absolute inset-x-3 bottom-3 p-4 rounded-2xl bg-black/85 backdrop-blur-md border-2 border-amber-400 text-center animate-buzz-pop">
+                <div class="text-xs font-extrabold text-amber-300 tracking-widest">🔔 กดกระดิ่งได้ก่อน! (${(state.buzzedTimeMs/1000).toFixed(2)} วิ)</div>
+                <div class="text-3xl font-black text-white mt-0.5">${escapeHtml(buzzedPlayer.name)}</div>
+              </div>
+            ` : ''}
+
+            <!-- REVEALED ANSWER OVERLAY -->
+            ${state.phase === 'revealed' ? `
+              <div class="absolute inset-x-3 bottom-3 p-4 rounded-2xl bg-emerald-950/90 backdrop-blur-md border-2 border-emerald-400 text-center animate-buzz-pop">
+                <div class="text-xs font-extrabold text-emerald-300">🎉 เฉลยคำตอบ</div>
+                <div class="text-3xl font-black text-white mt-0.5">${escapeHtml(q.answer)}</div>
+              </div>
+            ` : ''}
+          `}
+        </div>
+
+        <!-- Hint Bar -->
+        ${state.showHint && state.phase !== 'hidden' ? `
+          <div class="mb-3 px-4 py-2 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-center text-xs font-bold text-amber-200">
+            💡 คำใบ้: ${escapeHtml(q.hint)}
+          </div>
+        ` : ''}
+
+        <!-- Host Action Controls -->
+        <div class="space-y-2.5">
+          ${state.phase === 'open' ? `
+            <div class="grid grid-cols-3 gap-2">
+              <button onclick="state.showHint=!state.showHint; Sound.click(); render();" class="py-3 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-extrabold">💡 ${state.showHint ? 'ซ่อนใบ้' : 'เปิดคำใบ้'}</button>
+              <button onclick="hostRevealAnswer()" class="py-3 rounded-2xl bg-emerald-600/25 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold">👁️ กดเฉลยเลย</button>
+              <button onclick="hostNextImage()" class="py-3 rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 text-xs font-extrabold">ข้ามภาพ →</button>
+            </div>
+          ` : state.phase === 'buzzed' ? `
+            <div class="grid grid-cols-2 gap-2.5">
+              <button onclick="hostMarkCorrect()" class="py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-black text-base shadow-xl active:scale-95">
+                ✅ ตอบถูก! (+1 & เฉลย)
+              </button>
+              <button onclick="hostMarkWrong()" class="py-4 rounded-2xl bg-gradient-to-r from-pink-600 to-red-600 text-white font-black text-base shadow-xl active:scale-95">
+                ❌ ตอบผิด (ปลดล็อก)
+              </button>
+            </div>
+          ` : state.phase === 'revealed' ? `
+            <button onclick="hostNextImage()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-orange-500 via-pink-600 to-amber-500 text-white font-black text-base shadow-xl active:scale-95">
+              ${state.qIdx < state.questions.length - 1 ? `➡️ ไปภาพต่อไป (ข้อ ${state.qIdx + 2}/${state.questions.length})` : '🏆 ดูสรุปผลคะแนนรวม!'}
+            </button>
+          ` : ''}
+        </div>
+
+        <!-- Demo Mode Simulated Player Buzzers -->
+        ${state.isDemo && state.phase === 'open' ? `
+          <div class="mt-4 p-3.5 rounded-3xl bg-slate-900/90 border border-slate-700 space-y-2">
+            <div class="text-xs font-bold text-slate-400 text-center">🧪 ปุ่มกระดิ่งจำลอง (ลองกดแย่งตอบได้เลย!)</div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              ${state.players.map(p => `
+                <button ${p.lockedThisQ ? 'disabled' : ''} onclick="hostReceiveBuzz('${p.id}')"
+                  class="py-3 px-2 rounded-2xl font-black text-xs border transition active:scale-95 ${p.lockedThisQ ? 'bg-slate-950 text-slate-600 border-slate-800' : 'bg-gradient-to-b from-red-500 to-red-700 text-white border-red-300 shadow-lg'}">
+                  🔔 ${escapeHtml(p.name)}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      `;
+    }
+
+    function renderPlayer() {
+      if (!state.playerConnected) {
+        return `
+          <div class="my-auto max-w-sm mx-auto w-full space-y-5 text-center py-6">
+            <div class="text-6xl">🔔</div>
+            <div>
+              <h1 class="text-2xl font-black text-gradient">เข้าห้องกดกระดิ่ง</h1>
+              <p class="text-xs text-slate-400 mt-1">ใส่รหัสห้องจากหน้าจอพิธีกร แล้วเตรียมกดให้ไวที่สุด!</p>
+            </div>
+            <div class="p-5 rounded-3xl bg-[#141424] border border-slate-800 space-y-3 text-left">
+              <div>
+                <label class="text-xs font-bold text-slate-400 block mb-1">รหัสห้อง (Room Code)</label>
+                <input type="text" value="${escapeHtml(state.joinCodeInput)}" oninput="state.joinCodeInput=this.value.toUpperCase()" placeholder="เช่น WG4821"
+                  class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-base font-mono font-black text-amber-300 uppercase focus:outline-none focus:border-cyan-400" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-400 block mb-1">ชื่อของคุณ / ชื่อทีม</label>
+                <input type="text" value="${escapeHtml(state.playerNameInput)}" oninput="state.playerNameInput=this.value" placeholder="เช่น อาร์ม / ทีมช่าง" maxlength="20"
+                  class="w-full bg-slate-950 border border-slate-700 rounded-2xl px-4 py-3 text-base font-bold text-white focus:outline-none focus:border-cyan-400" />
+              </div>
+              <button onclick="playerJoinRoom()" class="w-full py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 font-black text-base shadow-xl">
+                🔔 เข้าห้องเลย!
+              </button>
+            </div>
+            <button onclick="state.mode='landing'; render();" class="text-xs text-slate-500 underline">← กลับหน้าแรก</button>
+          </div>
+        `;
+      }
+
+      const st = state.playerStatus;
+      let btnBg = 'bg-slate-800 text-slate-500 border-slate-700';
+      let btnLabel = 'รอเปิดภาพ';
+      let btnSub = 'รอพิธีกร...';
+      let disabled = true;
+
+      if (st === 'open') {
+        btnBg = 'bg-gradient-to-b from-red-500 via-red-600 to-rose-700 text-white border-red-300 glow-red cursor-pointer';
+        btnLabel = '🔔 กดเลย!';
+        btnSub = 'แย่งตอบก่อนใคร!';
+        disabled = false;
+      } else if (st === 'winner') {
+        btnBg = 'bg-gradient-to-b from-amber-400 to-orange-500 text-slate-950 border-amber-200 glow-gold';
+        btnLabel = '🏆 คุณได้ตอบ!';
+        btnSub = 'รีบตอบเลย!';
+      } else if (st === 'locked') {
+        btnBg = 'bg-slate-900 text-slate-400 border-slate-700';
+        btnLabel = '🔒 ไม่ทัน!';
+        btnSub = `${state.playerBuzzedName} กดก่อน`;
+      } else if (st === 'wrong') {
+        btnBg = 'bg-rose-950/80 text-rose-300 border-rose-700';
+        btnLabel = '❌ ตอบผิด';
+        btnSub = 'รอข้อถัดไปนะ';
+      } else if (st === 'revealed') {
+        btnBg = 'bg-emerald-950 text-emerald-300 border-emerald-500';
+        btnLabel = '🎉 เฉลยแล้ว';
+        btnSub = state.playerRevealAnswer;
+      }
+
+      return `
+        <div class="my-auto max-w-sm mx-auto w-full flex flex-col items-center text-center space-y-6 py-4">
+          <div class="w-full flex items-center justify-between px-4 py-2.5 rounded-2xl bg-slate-900 border border-slate-800 text-xs">
+            <span class="font-extrabold text-white">👤 ${escapeHtml(state.playerNameInput)}</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 font-black">⭐ ${state.playerScore} คะแนน</span>
+          </div>
+
+          <button ${disabled ? 'disabled' : ''} onpointerdown="playerPressBuzzer()"
+            class="buzzer-btn border-4 flex flex-col items-center justify-center p-4 shadow-2xl ${btnBg}">
+            <span class="text-3xl font-black leading-tight">${escapeHtml(btnLabel)}</span>
+            <span class="text-xs font-bold mt-1.5 opacity-90">${escapeHtml(btnSub)}</span>
+          </button>
+
+          <div class="text-xs text-slate-400">
+            ห้อง: <strong class="text-cyan-300 font-mono">${escapeHtml(state.joinCodeInput)}</strong> •
+            <button onclick="Sound.enabled=!Sound.enabled; render();" class="underline ml-1">${Sound.enabled ? '🔊 เปิดเสียง' : '🔇 ปิดเสียง'}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (state.mode === 'landing') app.innerHTML = renderLanding();
+      else if (state.mode === 'host') app.innerHTML = renderHost();
+      else app.innerHTML = renderPlayer();
+    }
+
+    render();
+  </script>
+</body>
+</html>
